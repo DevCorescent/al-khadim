@@ -15,6 +15,7 @@ export function middleware(_req: NextRequest) {
 export const config = {
   matcher: [
     '/admin', '/admin/:path*',
+    '/mail', '/mail/:path*',
     '/candidate', '/candidate/:path*',
     '/company', '/company/:path*',
     '/employee', '/employee/:path*',

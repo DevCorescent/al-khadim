@@ -207,6 +207,10 @@ model User {
   activitiesLogged       Activity[]               @relation("ActivityCreatedBy")
   expensesApproved       Expense[]                @relation("ExpenseApprovedBy")
   chatConversations      ChatConversation[]
+  mailAccounts           MailAccount[]
+  mailOutbox             MailOutbox[]
+  mailLabels             MailLabel[]
+  mailUploads            MailUpload[]
 
   clientsOwned Client[] @relation("ClientOwner")
 
@@ -2301,4 +2305,174 @@ model AnalyticsDaily {
   @@unique([day, metric, dimension])
   @@index([metric, day])
   @@map("analytics_daily")
+}
+
+// ═══ Mail: personal professional mailboxes (/mail) ═════════════════════════
+// See docs/mail/CONTRACT.md. Mailboxes are private to the user who connected them;
+// every API query is scoped by MailAccount.userId. All Mail* models are excluded
+// from field-level audit diffs (bodies and secrets).
+
+/// One connected IMAP/SMTP mailbox of a staff user. `secretSealed` is the password or
+/// OAuth refresh token sealed with src/server/utils/secretBox.ts — never returned.
+model MailAccount {
+  id                   String    @id @default(cuid())
+  userId               String    @map("user_id")
+  email                String
+  displayName          String    @map("display_name")
+  color                String    @default("#C3A16A")
+  provider             String    // key from the provider presets, or "demo"
+  authType             String    @default("password") @map("auth_type") // password | oauth_google | oauth_microsoft
+  imapHost             String    @map("imap_host")
+  imapPort             Int       @map("imap_port")
+  imapSecure           Boolean   @default(true) @map("imap_secure")
+  smtpHost             String    @map("smtp_host")
+  smtpPort             Int       @map("smtp_port")
+  smtpSecure           String    @default("ssl") @map("smtp_secure") // ssl | starttls
+  username             String
+  secretSealed         String    @map("secret_sealed")
+  accessTokenSealed    String?   @map("access_token_sealed")
+  accessTokenExpiresAt DateTime? @map("access_token_expires_at")
+  signatureHtml        String?   @map("signature_html")
+  isDefault            Boolean   @default(false) @map("is_default")
+  syncState            Json?     @map("sync_state")
+  status               String    @default("active") // active | error | paused
+  lastError            String?   @map("last_error")
+  lastSyncAt           DateTime? @map("last_sync_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  folders  MailFolder[]
+  messages MailMessage[]
+  outbox   MailOutbox[]
+
+  @@unique([userId, email])
+  @@index([status])
+  @@map("mail_accounts")
+}
+
+model MailFolder {
+  id           String    @id @default(cuid())
+  accountId    String    @map("account_id")
+  path         String
+  name         String
+  delimiter    String?
+  specialUse   String?   @map("special_use") // inbox | sent | drafts | trash | junk | archive | all | flagged
+  unreadCount  Int       @default(0) @map("unread_count")
+  totalCount   Int       @default(0) @map("total_count")
+  uidValidity  BigInt?   @map("uid_validity")
+  uidNext      BigInt?   @map("uid_next")
+  lastSyncedAt DateTime? @map("last_synced_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  account  MailAccount   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  messages MailMessage[]
+
+  @@unique([accountId, path])
+  @@index([accountId, specialUse])
+  @@map("mail_folders")
+}
+
+/// Cached message. Bodies are fetched on first open (`bodyHtml` stored sanitized).
+/// Rows that only exist locally (a draft mirror before the server assigned a UID) use a negative uid.
+model MailMessage {
+  id              String    @id @default(cuid())
+  accountId       String    @map("account_id")
+  folderId        String    @map("folder_id")
+  uid             BigInt
+  messageId       String?   @map("message_id")
+  threadId        String    @map("thread_id")
+  inReplyTo       String?   @map("in_reply_to")
+  references      String?
+  subject         String    @default("")
+  fromName        String?   @map("from_name")
+  fromEmail       String?   @map("from_email")
+  to              Json      @default("[]")
+  cc              Json      @default("[]")
+  bcc             Json      @default("[]")
+  replyTo         Json      @default("[]") @map("reply_to")
+  date            DateTime
+  snippet         String    @default("")
+  size            Int       @default(0)
+  hasAttachments  Boolean   @default(false) @map("has_attachments")
+  attachments     Json      @default("[]")
+  bodyHtml        String?   @map("body_html")
+  bodyText        String?   @map("body_text")
+  bodyFetchedAt   DateTime? @map("body_fetched_at")
+  seen            Boolean   @default(false)
+  flagged         Boolean   @default(false)
+  answered        Boolean   @default(false)
+  draft           Boolean   @default(false)
+  category        String    @default("primary") // primary | updates | promotions | social | notifications
+  priority        String    @default("normal") // high | normal | low
+  labels          String[]  @default([])
+  snoozedUntil    DateTime? @map("snoozed_until")
+  pinned          Boolean   @default(false)
+  listUnsubscribe String?   @map("list_unsubscribe")
+  aiSummary       Json?     @map("ai_summary")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  account MailAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  folder  MailFolder  @relation(fields: [folderId], references: [id], onDelete: Cascade)
+
+  @@unique([folderId, uid])
+  @@index([accountId, date(sort: Desc)])
+  @@index([folderId, date(sort: Desc)])
+  @@index([threadId])
+  @@index([fromEmail])
+  @@index([messageId])
+  @@index([snoozedUntil])
+  @@map("mail_messages")
+}
+
+/// Undo-send / schedule-send queue, processed by the mail worker every 5 s.
+model MailOutbox {
+  id        String    @id @default(cuid())
+  accountId String    @map("account_id")
+  userId    String    @map("user_id")
+  payload   Json
+  sendAt    DateTime  @map("send_at")
+  status    String    @default("queued") // queued | sending | sent | failed | cancelled
+  error     String?
+  attempts  Int       @default(0)
+  sentAt    DateTime? @map("sent_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  account MailAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, sendAt])
+  @@index([userId, status])
+  @@map("mail_outbox")
+}
+
+model MailLabel {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  name      String
+  color     String   @default("#64748b")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, name])
+  @@map("mail_labels")
+}
+
+/// Compose attachment uploaded before sending (POST /api/mail/uploads). Stored via
+/// src/server/storage.ts under uploads/mail/; removed after the send or when stale.
+model MailUpload {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  filename    String
+  contentType String   @map("content_type")
+  size        Int
+  storagePath String   @map("storage_path")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("mail_uploads")
 }

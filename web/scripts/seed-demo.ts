@@ -20,6 +20,8 @@
  *    email is due before the scheduled campaign ~40 days out).
  *  - Only reserved example domains (example.com / .org / .net) for every email address.
  *  - Never touches the existing admin account or any other non-demo row.
+ *  - Mailbox demo data (two provider "demo" accounts of admin.demo) is in scripts/seed-demo-mail.ts,
+ *    which can also be run on its own once the demo users exist.
  */
 import 'dotenv/config';
 import bcrypt from 'bcryptjs';
@@ -1538,6 +1540,11 @@ async function main() {
     });
   }
   await insert('auditLog', audits);
+
+  /* ── 12. Mailbox (/mail): demo accounts of admin.demo ───────────────── */
+  console.log('Mailbox');
+  const { seedDemoMail } = await import('./seed-demo-mail');
+  await seedDemoMail();
 
   /* ── done ───────────────────────────────────────────────────────────── */
   console.log('\nRows inserted this run (0 = already present):');

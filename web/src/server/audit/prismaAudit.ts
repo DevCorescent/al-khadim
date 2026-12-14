@@ -16,6 +16,9 @@ import { REDACTED, isSecretKey, redact } from './redact';
 const SKIP_MODELS = new Set([
   'AuditLog', 'OtpCode', 'ScheduledEmail', 'ChatMessage', 'ChatConversation', 'ProfileShareEvent',
   'EmailAutomationRun', 'CandidateEditHistory', 'RefreshToken',
+  // Personal mailboxes: message bodies and sealed credentials never go into audit diffs
+  // (connect/disconnect and sends are audited at the request level only).
+  'MailAccount', 'MailFolder', 'MailMessage', 'MailOutbox', 'MailLabel', 'MailUpload',
 ]);
 /** Future analytics/session/log tables are skipped by name too. */
 const SKIP_PATTERN = /(PageView|Analytics|Session|Visit|EmailLog|EmailEvent|TrackingEvent|Heartbeat|Metric)/;

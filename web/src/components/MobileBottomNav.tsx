@@ -16,7 +16,7 @@ export default function MobileBottomNav() {
 
   // Staff and portal areas have their own navigation (the company portal has its own bottom bar,
   // which this one used to cover on phones). '/candidates' (public) keeps it.
-  if (/^\/(admin|candidate|company|employee)(\/|$)/.test(pathname)) return null;
+  if (/^\/(admin|mail|candidate|company|employee)(\/|$)/.test(pathname)) return null;
 
   return (
     <nav aria-label="Quick links" className="lg:hidden fixed bottom-0 left-0 right-0 z-50 px-3 pointer-events-none"

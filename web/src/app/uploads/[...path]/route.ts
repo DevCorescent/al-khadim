@@ -14,6 +14,8 @@ const TYPES: Record<string, string> = {
 export async function GET(_req: NextRequest, { params }: { params: { path: string[] } }) {
   try {
     const file = params.path.join('/');
+    // Mail compose attachments are private: only served through /api/mail (owner only).
+    if (/^(uploads\/)?mail(\/|$)/i.test(path.posix.normalize(file.replace(/\\/g, '/')).replace(/^\/+/, ''))) throw new Error('private');
     const data = await readUpload(file);
     // Files are reachable only by their random (uuid) name. Keep them out of search
     // engines and shared caches, and stop browsers from sniffing them as HTML.

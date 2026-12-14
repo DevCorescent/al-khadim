@@ -33,7 +33,7 @@ export function hasPermission(
 }
 
 /** Pages only a SUPER_ADMIN can use (backend uses requireStaff(req, 'SUPER_ADMIN')). */
-const SUPER_ADMIN_ROUTES = ['/admin/settings/ai', '/admin/profile-changes', '/admin/settings/onboarding-documents', '/admin/audit-logs', '/admin/system'];
+const SUPER_ADMIN_ROUTES = ['/admin/settings/ai', '/admin/settings/mail', '/admin/profile-changes', '/admin/settings/onboarding-documents', '/admin/audit-logs', '/admin/system'];
 
 /**
  * Module whose `view` permission gates an admin route. Longest prefix wins.
@@ -69,6 +69,7 @@ const ROUTE_MODULES: [prefix: string, module: string][] = [
   ['/admin/pages',             'pages'],
   ['/admin/users',             'users'],
   ['/admin/settings',          'settings'],
+  ['/mail',                    'mailbox'],
 ];
 
 const matches = (pathname: string, prefix: string) =>
@@ -85,7 +86,7 @@ export function moduleForPath(pathname: string): string | null {
 
 /** First admin page the user can open (dashboard first), or null if none. */
 export function firstAccessiblePath(user: PermissionSubject | null | undefined): string | null {
-  const candidates = ['/admin', ...ROUTE_MODULES.map(([prefix]) => prefix)];
+  const candidates = ['/admin', ...ROUTE_MODULES.map(([prefix]) => prefix).filter((p) => p.startsWith('/admin'))];
   return candidates.find((p) => canViewPath(user, p)) ?? null;
 }
 

@@ -7,7 +7,7 @@ export const revalidate = 3600;
 export default async function robots(): Promise<MetadataRoute.Robots> {
   const s = await getSeoSettings();
   const origin = siteOrigin(s);
-  const disallow = ['/admin', '/api/', '/candidate/', '/company/', '/employee/', '/page-preview/', '/login', '/unsubscribe', '/*?preview=1'];
+  const disallow = ['/admin', '/mail', '/api/', '/candidate/', '/company/', '/employee/', '/page-preview/', '/login', '/unsubscribe', '/*?preview=1'];
   if (!s.indexCandidateProfiles) disallow.push('/candidates/');
   return {
     rules: [{ userAgent: '*', allow: ['/', '/og'], disallow }],

@@ -7,6 +7,7 @@ import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import GlobalSearch, { SearchTrigger } from './search/GlobalSearch';
 import HelpButton from './help/HelpButton';
+import MailHeaderButton from './mail/MailHeaderButton';
 
 // Heavy overlays (AI chat with markdown rendering, help centre, guided tours) are split
 // into their own chunks and loaded after the page is interactive, instead of shipping in
@@ -73,6 +74,7 @@ const breadcrumbs: Record<string, { label: string; parent?: string; parentHref?:
   '/admin/pages':                     { label: 'Pages',            parent: 'Website' },
   '/admin/analytics':                 { label: 'Analytics',        parent: 'Website' },
   '/admin/settings/seo':              { label: 'SEO',              parent: 'Website' },
+  '/admin/settings/mail':             { label: 'Mail integrations', parent: 'Settings' },
   '/admin/settings':                  { label: 'Settings' },
   '/admin/audit-logs':                { label: 'Audit logs',       parent: 'System' },
   '/admin/system':                    { label: 'Health & readiness', parent: 'System' },
@@ -129,6 +131,7 @@ export default function AdminHeader({ onMenuOpen }: AdminHeaderProps) {
         {/* Right: search (mobile), help, AI assistant, avatar */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <div className="md:hidden"><SearchTrigger /></div>
+          <MailHeaderButton />
           <HelpButton />
 
           {/* AI Assistant — glowing gold-on-navy pill */}
