@@ -3,8 +3,9 @@ import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useClientAuth, clientApi } from '@/lib/clientAuth';
 import toast from 'react-hot-toast';
-import { FileText, Upload, Download, Loader2, CheckCircle2, XCircle, Clock, AlertTriangle, FolderOpen } from 'lucide-react';
+import { FileText, Upload, Download, CheckCircle2, XCircle, Clock, AlertTriangle, FolderOpen } from 'lucide-react';
 import { saveResponseAsFile } from '@/lib/fileDownload';
+import { Skeleton, Spinner } from '@/components/ui/Loaders';
 
 interface DocRequest {
   id: string;
@@ -42,6 +43,7 @@ export default function CompanyDocumentsPage() {
   const [target, setTarget] = useState<string | null>(null);
   const [uploading, setUploading] = useState<string | null>(null);
   const [filter, setFilter] = useState('ALL');
+  const [downloading, setDownloading] = useState<string | null>(null);
 
   const { data = [], isLoading } = useQuery<DocRequest[]>({
     queryKey: ['company-documents'],
@@ -74,11 +76,15 @@ export default function CompanyDocumentsPage() {
   }
 
   async function download(d: DocRequest) {
+    if (downloading === d.id) return;
+    setDownloading(d.id);
     try {
       const res = await clientApi(accessToken!).get(`/api/client-auth/documents/${d.id}/download`, { responseType: 'blob' });
       saveResponseAsFile(res, d.title);
     } catch {
       toast.error('Download failed');
+    } finally {
+      setDownloading(null);
     }
   }
 
@@ -101,7 +107,11 @@ export default function CompanyDocumentsPage() {
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {tiles.map(t => (
+        {isLoading ? [0, 1, 2, 3].map(i => (
+          <div key={i} className="bg-white border border-gray-200 rounded-2xl p-4 space-y-2" aria-hidden>
+            <Skeleton className="h-6 w-10" /><Skeleton className="h-2.5 w-20" />
+          </div>
+        )) : tiles.map(t => (
           <button key={t.key} onClick={() => setFilter(t.key)}
             className={`bg-white border rounded-2xl p-4 text-left transition-all ${filter === t.key ? 'border-primary-300 ring-2 ring-primary-100' : 'border-gray-200 hover:border-gray-300'}`}>
             <p className={`text-2xl font-bold ${t.cls}`}>{t.value}</p>
@@ -114,15 +124,25 @@ export default function CompanyDocumentsPage() {
         onChange={e => { const f = e.target.files?.[0]; if (f) upload(f); }} />
 
       {isLoading ? (
-        <div className="flex justify-center py-16"><Loader2 size={22} className="animate-spin text-gray-400" /></div>
+        <div role="status" aria-label="Loading documents" className="bg-white/80 rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] divide-y divide-gray-100">
+          {[0, 1, 2, 3].map(i => (
+            <div key={i} className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center gap-3">
+              <div className="flex items-start gap-3 flex-1 min-w-0">
+                <Skeleton className="w-10 h-10 rounded-xl shrink-0" />
+                <div className="flex-1 min-w-0 space-y-2"><Skeleton className="h-3.5 w-1/2" /><Skeleton className="h-2.5 w-3/4" /><Skeleton className="h-2.5 w-1/3" /></div>
+              </div>
+              <div className="flex items-center gap-2"><Skeleton className="h-6 w-20 rounded-full" /><Skeleton className="h-8 w-24 rounded-xl" /></div>
+            </div>
+          ))}
+        </div>
       ) : !shown.length ? (
-        <div className="bg-white rounded-2xl border border-gray-200 p-12 text-center">
+        <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-12 text-center">
           <FolderOpen size={28} className="text-gray-300 mx-auto mb-3" />
           <p className="text-sm font-semibold text-gray-600">{data.length ? 'No documents in this view' : 'No documents requested yet'}</p>
           <p className="text-xs text-gray-400 mt-1">When Al Khadim needs a document from you, it will appear here.</p>
         </div>
       ) : (
-        <div className="bg-white rounded-2xl border border-gray-200 divide-y divide-gray-100">
+        <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] divide-y divide-gray-100">
           {shown.map(({ d, s }) => {
             const canUpload = d.status !== 'APPROVED';
             const Icon = s.icon;
@@ -153,16 +173,16 @@ export default function CompanyDocumentsPage() {
                     <Icon size={11} /> {s.label}
                   </span>
                   {d.fileName && (
-                    <button onClick={() => download(d)}
-                      className="flex items-center gap-1.5 border border-gray-200 text-gray-600 hover:bg-gray-50 text-xs font-semibold px-3 py-2 rounded-xl">
-                      <Download size={13} /> Download
+                    <button onClick={() => download(d)} disabled={downloading === d.id}
+                      className="flex items-center gap-1.5 border border-gray-200 text-gray-600 hover:bg-gray-50 text-xs font-semibold px-3 py-2 rounded-xl disabled:opacity-60">
+                      {downloading === d.id ? <Spinner size={13} /> : <Download size={13} />} Download
                     </button>
                   )}
                   {canUpload && (
-                    <button onClick={() => pick(d.id)} disabled={uploading === d.id}
+                    <button onClick={() => pick(d.id)} disabled={!!uploading}
                       className="flex items-center gap-1.5 bg-primary-400 hover:bg-primary-500 text-white text-xs font-bold px-3 py-2 rounded-xl disabled:opacity-60">
-                      {uploading === d.id ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
-                      {d.status === 'REQUESTED' ? 'Upload' : d.status === 'UPLOADED' ? 'Replace' : 'Re-upload'}
+                      {uploading === d.id ? <Spinner size={13} onDark /> : <Upload size={13} />}
+                      {uploading === d.id ? 'Uploading…' : d.status === 'REQUESTED' ? 'Upload' : d.status === 'UPLOADED' ? 'Replace' : 'Re-upload'}
                     </button>
                   )}
                 </div>

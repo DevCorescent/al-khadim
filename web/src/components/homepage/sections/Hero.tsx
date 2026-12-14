@@ -177,10 +177,7 @@ export default function Hero({ s }: { s: HomeSection }) {
       {s.eyebrow && (
         <p className={`inline-flex items-center gap-2.5 rounded-full pl-1.5 pr-4 py-1.5 mb-6 text-[11px] sm:text-xs font-semibold tracking-wide ${dark ? 'bg-white/10 text-white/90 ring-1 ring-white/15 backdrop-blur' : 'bg-white text-hp-text ring-1 ring-hp-text/10 shadow-sm'}`}
           style={{ animation: 'hpFadeUp .6s ease both' }}>
-          <span className="inline-flex h-5 w-8 rounded-full overflow-hidden ring-1 ring-black/10" aria-hidden>
-            <span className="w-2 bg-[#C8102E]" />
-            <span className="flex-1 flex flex-col"><span className="flex-1 bg-[#00732F]" /><span className="flex-1 bg-white" /><span className="flex-1 bg-black" /></span>
-          </span>
+          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-hp-ink ring-1 ring-hp-gold/40 shrink-0" aria-hidden><span className="h-1.5 w-1.5 rotate-45 bg-hp-gold" /></span>
           {s.eyebrow}
         </p>
       )}

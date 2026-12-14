@@ -1,6 +1,6 @@
-import * as documents from '@/server/controllers/documents.controller';
+import * as c from '@/server/controllers/documents.controller';
 
 export const dynamic = 'force-dynamic';
 
-export const GET = documents.list;
-export const POST = documents.create;
+export const GET = c.list;
+export const POST = c.create;

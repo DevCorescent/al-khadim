@@ -7,16 +7,18 @@ import { escapeHtml, pagination, pickFields, scalarFields } from '../validate';
 import { sendTemplatedMail } from '../utils/templateRenderer';
 import { applyChecklistSafely } from '../utils/onboardingDocuments';
 import { hasLetter, isEmail, isPhone } from './auth.controller';
+import { emitAutomation } from '../automation/events';
+import { ensurePrimaryContact, pushClientFieldsToPrimary } from '../crm/contacts';
+import { ISSUED_INVOICE_WHERE, LIFECYCLE_STAGES, RATINGS, invoiceBalance } from '../crm/constants';
 
 const INDUSTRY_SELECT = { id: true, key: true, name: true, color: true };
 
 /** Columns staff may set directly; approval state goes through /approve and /reject. */
 const CLIENT_FIELDS = scalarFields(Prisma.ClientScalarFieldEnum, [
   'status', 'approvedAt', 'approvedByUserId', 'rejectedAt', 'rejectionReason',
+  'leadScore', 'lastContactedAt', // computed by the CRM
 ]);
 const REQUIRED_FIELDS = ['companyName', 'contactPerson', 'email', 'phone'];
-/** Invoices that have been issued but not yet paid. */
-const OUTSTANDING_STATUSES = ['SENT', 'OVERDUE'];
 
 /** Whitelists, validates and normalises a create/update payload. */
 function clientData(raw: any, partial: boolean) {
@@ -55,6 +57,37 @@ function clientData(raw: any, partial: boolean) {
     data.tags = [...new Set(tags.map((t: any) => String(t).trim()).filter(Boolean))];
   }
   if (data.country === '' || data.country === null) delete data.country; // non-nullable, keeps its default
+  // CRM / credit fields
+  if (data.ownerId === '') data.ownerId = null;
+  if (data.lifecycleStage !== undefined) {
+    if (data.lifecycleStage === '' || data.lifecycleStage === null) delete data.lifecycleStage;
+    else if (!LIFECYCLE_STAGES.includes(data.lifecycleStage)) throw new HttpError(400, `lifecycleStage must be one of ${LIFECYCLE_STAGES.join(', ')}`);
+  }
+  if (data.rating !== undefined) {
+    if (data.rating === '' || data.rating === null) data.rating = null;
+    else if (!RATINGS.includes(data.rating)) throw new HttpError(400, `rating must be one of ${RATINGS.join(', ')}`);
+  }
+  if (data.trn !== undefined) {
+    const trn = data.trn == null ? '' : String(data.trn).replace(/\s/g, '');
+    if (trn && !/^\d{15}$/.test(trn)) throw new HttpError(400, 'TRN must be 15 digits');
+    data.trn = trn || null;
+  }
+  if (data.paymentTermsDays !== undefined) {
+    if (data.paymentTermsDays === '' || data.paymentTermsDays === null) delete data.paymentTermsDays;
+    else {
+      const n = Number(data.paymentTermsDays);
+      if (!Number.isInteger(n) || n < 0 || n > 365) throw new HttpError(400, 'Payment terms must be 0–365 days');
+      data.paymentTermsDays = n;
+    }
+  }
+  if (data.creditLimit !== undefined) {
+    if (data.creditLimit === '' || data.creditLimit === null) data.creditLimit = null;
+    else {
+      const n = Number(data.creditLimit);
+      if (!Number.isFinite(n) || n < 0) throw new HttpError(400, 'Credit limit must be a positive number');
+      data.creditLimit = n;
+    }
+  }
   if (data.hsnSac !== undefined) {
     const code = data.hsnSac == null ? '' : String(data.hsnSac).trim();
     if (code && !/^\d{2,8}$/.test(code)) throw new HttpError(400, 'HSN/SAC code must be 2-8 digits');
@@ -131,7 +164,7 @@ export const list = handler(async (req) => {
   const user = await requirePermission(req, 'clients', 'view');
   const revenue = await canSeeRevenue(user);
   const q = query(req);
-  const { search, isActive, industry, industryId, status, docs } = q;
+  const { search, isActive, industry, industryId, status, docs, ownerId, lifecycleStage, rating, sort } = q;
   // Document requests are a Super Admin feature, so only they get the status and filter.
   const seesDocuments = user.role === 'SUPER_ADMIN';
   const now = new Date();
@@ -148,16 +181,25 @@ export const list = handler(async (req) => {
   if (industry) where.industry = industry;
   if (industryId) where.industryId = industryId;
   if (status) where.status = status;
+  if (ownerId === 'none') where.ownerId = null;
+  else if (ownerId) where.ownerId = ownerId;
+  if (lifecycleStage) where.lifecycleStage = lifecycleStage;
+  if (rating) where.rating = rating;
   const docWhere = seesDocuments ? documentFilter(docs, now) : null;
   if (docWhere) Object.assign(where, docWhere.AND ? { AND: [...(where.AND || []), ...docWhere.AND] } : docWhere);
 
   const [clients, total] = await Promise.all([
     prisma.client.findMany({
       where, skip, take: limit,
-      orderBy: { createdAt: 'desc' },
+      orderBy: sort === 'leadScore' ? [{ leadScore: 'desc' }, { createdAt: 'desc' }]
+        : sort === 'name' ? { companyName: 'asc' } : { createdAt: 'desc' },
       include: {
-        _count: { select: { jobs: true, followUps: true, invoices: true, enquiries: true } },
-        invoices: { select: { totalAmount: true, status: true }, ...(!revenue && { take: 0 }) },
+        _count: { select: { jobs: true, followUps: true, invoices: true, enquiries: true, deals: true } },
+        invoices: {
+          select: { totalAmount: true, status: true, docType: true, amountPaid: true, amountCredited: true, dueDate: true },
+          ...(!revenue && { take: 0 }),
+        },
+        owner: { select: { id: true, name: true } },
         jobs: { select: { status: true } },
         industryRef: { select: INDUSTRY_SELECT },
       },
@@ -165,13 +207,26 @@ export const list = handler(async (req) => {
     prisma.client.count({ where }),
   ]);
 
-  const enriched = clients.map((c) => ({
+  const enriched = clients.map(({ invoices: _inv, ...c }) => {
+    const issued = _inv.filter((i) => i.docType === 'INVOICE' && !['DRAFT', 'CANCELLED'].includes(i.status));
+    const outstanding = issued.reduce((s, i) => s + invoiceBalance(i), 0);
+    const overdue = issued.filter((i) => i.status === 'OVERDUE' || (i.dueDate && i.dueDate < now)).reduce((s, i) => s + invoiceBalance(i), 0);
+    return {
     ...c,
-    totalRevenue: c.invoices.reduce((s, i) => s + i.totalAmount, 0),
-    paidRevenue:  c.invoices.filter((i) => i.status === 'PAID').reduce((s, i) => s + i.totalAmount, 0),
+    ...(revenue && {
+      outstanding,
+      overdueBalance: overdue,
+      overCreditLimit: c.creditLimit != null && c.creditLimit > 0 && outstanding > c.creditLimit,
+    }),
+    invoices: _inv,
+    // Same basis as `outstanding` / the detail `financials` block: issued invoices only,
+    // paid = money actually received (covers PARTIALLY_PAID too).
+    totalRevenue: issued.reduce((s, i) => s + i.totalAmount, 0),
+    paidRevenue:  issued.reduce((s, i) => s + (i.amountPaid || 0), 0),
     openJobs:     c.jobs.filter((j) => j.status === 'OPEN').length,
     filledJobs:   c.jobs.filter((j) => j.status === 'FILLED').length,
-  }));
+    };
+  });
 
   if (!seesDocuments) return json({ data: enriched, total, page, limit });
   const { perClient, totals } = await documentSummaries(clients.map((c) => c.id), now);
@@ -188,8 +243,15 @@ export const detail = handler<{ id: string }>(async (req, { params }) => {
   try {
     const id = params.id;
 
-    const [client, jobs, followUps, invoices, enquiries, clientUsers, profileShares] = await Promise.all([
-      prisma.client.findUnique({ where: { id }, include: { industryRef: { select: INDUSTRY_SELECT } } }),
+    const [client, jobs, followUps, invoices, enquiries, clientUsers, profileShares, lastPayment] = await Promise.all([
+      prisma.client.findUnique({
+        where: { id },
+        include: {
+          industryRef: { select: INDUSTRY_SELECT },
+          owner: { select: { id: true, name: true, email: true } },
+          contacts: { orderBy: [{ isPrimary: 'desc' }, { isDecisionMaker: 'desc' }, { name: 'asc' }] },
+        },
+      }),
       prisma.job.findMany({
         where: { clientId: id },
         include: {
@@ -229,28 +291,52 @@ export const detail = handler<{ id: string }>(async (req, { params }) => {
           sentByUser: { select: { id: true, name: true } },
         },
       }),
+      revenue
+        ? prisma.invoicePayment.findFirst({ where: { invoice: { clientId: id } }, orderBy: { date: 'desc' }, select: { date: true, amount: true, receiptNo: true } })
+        : Promise.resolve(null),
     ]);
 
     if (!client) return json({ error: 'Client not found' }, 404);
 
-    // Revenue analytics
-    const totalRevenue   = invoices.reduce((s, i) => s + i.totalAmount, 0);
-    const paidRevenue    = invoices.filter((i) => i.status === 'PAID').reduce((s, i) => s + i.totalAmount, 0);
-    const pendingRevenue = invoices.filter((i) => OUTSTANDING_STATUSES.includes(i.status)).reduce((s, i) => s + i.totalAmount, 0);
-    const overdueRevenue = invoices.filter((i) => i.status === 'OVERDUE').reduce((s, i) => s + i.totalAmount, 0);
+    // Receivables (issued invoices only; balance = total − paid − credited)
+    const now = new Date();
+    const issued = invoices.filter((i) => i.docType === 'INVOICE' && !['DRAFT', 'CANCELLED'].includes(i.status));
+    const outstanding = issued.reduce((s, i) => s + invoiceBalance(i), 0);
+    const overdueBalance = issued.filter((i) => i.status === 'OVERDUE' || (i.dueDate && i.dueDate < now)).reduce((s, i) => s + invoiceBalance(i), 0);
+
+    // Revenue analytics — same basis as `financials` (balances, not totals by status, so
+    // PARTIALLY_PAID and credited invoices are counted correctly).
+    const totalRevenue   = issued.reduce((s, i) => s + i.totalAmount, 0);
+    const paidRevenue    = issued.reduce((s, i) => s + (i.amountPaid || 0), 0);
+    const pendingRevenue = outstanding;
+    const overdueRevenue = overdueBalance;
+    const financials = revenue ? {
+      billed: issued.reduce((s, i) => s + i.totalAmount, 0),
+      paid: issued.reduce((s, i) => s + (i.amountPaid || 0), 0),
+      credited: issued.reduce((s, i) => s + (i.amountCredited || 0), 0),
+      outstanding,
+      overdue: overdueBalance,
+      openInvoices: issued.filter((i) => invoiceBalance(i) > 0.005).length,
+      creditLimit: client.creditLimit,
+      creditAvailable: client.creditLimit != null ? client.creditLimit - outstanding : null,
+      overCreditLimit: client.creditLimit != null && client.creditLimit > 0 && outstanding > client.creditLimit,
+      paymentTermsDays: client.paymentTermsDays,
+      lastPayment,
+      statementUrl: `/admin/finance/statements?clientId=${client.id}`,
+    } : null;
 
     // Revenue by month (current year)
     const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
     const currentYear = new Date().getFullYear();
     const revenueByMonth = months.map((m, idx) => {
-      const mi = invoices.filter((i) => {
+      const mi = issued.filter((i) => {
         const d = new Date(i.createdAt);
         return d.getFullYear() === currentYear && d.getMonth() === idx;
       });
       return {
         month: m,
         total: mi.reduce((s, i) => s + i.totalAmount, 0),
-        paid:  mi.filter((i) => i.status === 'PAID').reduce((s, i) => s + i.totalAmount, 0),
+        paid:  mi.reduce((s, i) => s + (i.amountPaid || 0), 0),
       };
     });
 
@@ -318,6 +404,7 @@ export const detail = handler<{ id: string }>(async (req, { params }) => {
       timeline,
       clientUsers,
       profileShares,
+      financials,
     });
   } catch (err: any) {
     console.error('client detail error', err);
@@ -368,8 +455,14 @@ export const create = handler(async (req) => {
   const user = await requirePermission(req, 'clients', 'create');
   const data = clientData(await body(req), false);
   await assertEmailNotTaken(data.email);
+  if (data.ownerId === undefined) data.ownerId = user.id;
   try {
-    const client = await prisma.client.create({ data });
+    // The primary contact is created with the client so the two always exist together.
+    const client = await prisma.$transaction(async (tx) => {
+      const c = await tx.client.create({ data });
+      await ensurePrimaryContact(c, tx as any);
+      return c;
+    });
     // Staff-added clients start approved, so onboarding documents are requested right away.
     if (client.status === 'APPROVED') await applyChecklistSafely(client.id, user.id);
     return json(client, 201);
@@ -384,6 +477,7 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
   if (data.email !== undefined) await assertEmailNotTaken(data.email, params.id);
   try {
     const client = await prisma.client.update({ where: { id: params.id }, data });
+    await pushClientFieldsToPrimary(client.id, data);
     return json(client);
   } catch (err: any) {
     if (err?.code === 'P2025') return json({ error: 'Client not found' }, 404);
@@ -414,6 +508,9 @@ export const approve = handler<{ id: string }>(async (req, { params }) => {
       data: { status: 'APPROVED', approvedAt: new Date(), approvedByUserId: user.id, rejectedAt: null, rejectionReason: null },
     });
     await applyChecklistSafely(client.id, user.id);
+    void emitAutomation('CLIENT_APPROVED', { type: 'CLIENT', id: client.id, email: client.email, name: client.contactPerson }, {
+      companyName: client.companyName, contactPerson: client.contactPerson,
+    });
     sendTemplatedMail({
       templateSlug: 'client-profile-approved',
       to: client.email,

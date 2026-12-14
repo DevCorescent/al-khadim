@@ -286,7 +286,8 @@ describe('email campaigns', () => {
       const rows = await prisma.scheduledEmail.findMany({ where: { campaignId: groupCampaignId } });
       assert.equal(rows.length, 2);
       assert.ok(rows.every((r) => r.status === 'PENDING' && r.module === 'candidates'));
-      assert.ok(rows.some((r) => r.html === '<p>Hi Group One</p>'));
+      // Campaign HTML is wrapped in the branded frame + unsubscribe footer.
+      assert.ok(rows.some((r) => r.html.includes('<p>Hi Group One</p>') && /unsubscribe/i.test(r.html)));
     });
 
     test('a SCHEDULED campaign keeps template/group in the list (regression)', async () => {
@@ -340,7 +341,8 @@ describe('email campaigns', () => {
       const rows = await prisma.scheduledEmail.findMany({ where: { campaignId: customId }, orderBy: { to: 'asc' } });
       assert.equal(rows.length, 2);
       const evil = rows.find((r) => r.to === custom[0].email)!;
-      assert.equal(evil.html, `<p>Hello &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; (${custom[0].email})</p>`);
+      assert.ok(evil.html.includes(`<p>Hello &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; (${custom[0].email})</p>`), evil.html);
+      assert.ok(!evil.html.includes('<script>alert'), 'merge values are escaped');
       assert.equal(evil.subject, 'Hello <script>alert("x")</script> Bcc: x@example.test');
       assert.equal(evil.recipientName, custom[0].name);
 

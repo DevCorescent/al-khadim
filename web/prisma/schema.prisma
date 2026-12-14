@@ -72,6 +72,17 @@ enum DocumentType {
   CERTIFICATE
   ID_PROOF
   OTHER
+  EMIRATES_ID
+  LABOUR_CARD
+  WORK_PERMIT
+  HEALTH_INSURANCE
+  MEDICAL_FITNESS
+  DRIVING_LICENSE
+  EDUCATION
+  BANK_LETTER
+  NOC
+  PHOTO
+  TRAINING
 }
 
 enum FollowUpType {
@@ -79,6 +90,7 @@ enum FollowUpType {
   EMAIL
   MEETING
   WHATSAPP
+  TASK
   OTHER
 }
 
@@ -196,6 +208,8 @@ model User {
   expensesApproved       Expense[]                @relation("ExpenseApprovedBy")
   chatConversations      ChatConversation[]
 
+  clientsOwned Client[] @relation("ClientOwner")
+
   @@map("users")
 }
 
@@ -291,6 +305,30 @@ model Client {
   documentRequests ClientDocumentRequest[]
   activities       Activity[]
 
+
+  // ─── CRM / credit fields ───
+  ownerId          String?  @map("owner_id")
+  owner            User?    @relation("ClientOwner", fields: [ownerId], references: [id])
+  lifecycleStage   String   @default("CUSTOMER") @map("lifecycle_stage") // LEAD | PROSPECT | CUSTOMER | INACTIVE | CHURNED
+  leadScore        Int      @default(0) @map("lead_score")
+  rating           String?  // HOT | WARM | COLD
+  trn              String?  // UAE tax registration number
+  paymentTermsDays Int      @default(30) @map("payment_terms_days")
+  creditLimit      Float?   @map("credit_limit")
+  lastContactedAt  DateTime? @map("last_contacted_at")
+
+  contacts        ClientContact[]
+  creditNotes     CreditNote[]
+  recurringInvoices RecurringInvoice[]
+
+  assignments Outsourcing[]
+  timesheets  Timesheet[]
+
+  // perf: 20261209100000_perf_indexes
+  @@index([createdAt])
+  @@index([status])
+  @@index([ownerId])
+  @@index([industryId])
   @@map("clients")
 }
 
@@ -336,6 +374,9 @@ model Job {
   profileShares ProfileShare[]
   deals         Deal[]
 
+  // perf: 20261209100000_perf_indexes
+  @@index([clientId])
+  @@index([status, createdAt])
   @@map("jobs")
 }
 
@@ -390,6 +431,11 @@ model Candidate {
   tracking         CandidateTracking[]
   documentRequests DocumentRequest[]
 
+  // perf: 20261209100000_perf_indexes
+  @@index([status])
+  @@index([createdAt])
+  @@index([categoryId])
+  @@index([industryId])
   @@map("candidates")
 }
 
@@ -419,6 +465,8 @@ model CandidateJob {
   notes       String?
 
   @@unique([candidateId, jobId])
+  // perf: 20261209100000_perf_indexes
+  @@index([jobId])
   @@map("candidate_jobs")
 }
 
@@ -444,6 +492,10 @@ model Interview {
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
 
+  // perf: 20261209100000_perf_indexes
+  @@index([candidateId])
+  @@index([jobId])
+  @@index([scheduledAt])
   @@map("interviews")
 }
 
@@ -512,6 +564,56 @@ model Employee {
   documents    Document[]
   outsourcings Outsourcing[]
 
+
+  // ─── HRMS: personal ───
+  gender          String?
+  dateOfBirth     DateTime? @map("date_of_birth")
+  maritalStatus   String?   @map("marital_status")
+  personalEmail   String?   @map("personal_email")
+  // ─── HRMS: employment ───
+  employmentType  String    @default("OUTSOURCED") @map("employment_type") // INTERNAL | OUTSOURCED
+  contractType    String?   @map("contract_type")   // LIMITED | UNLIMITED | PART_TIME | TEMPORARY | PROBATION
+  contractStart   DateTime? @map("contract_start")
+  contractEnd     DateTime? @map("contract_end")
+  probationEnd    DateTime? @map("probation_end")
+  noticeDays      Int       @default(30) @map("notice_days")
+  workLocation    String?   @map("work_location")
+  managerId       String?   @map("manager_id")
+  manager         Employee? @relation("EmployeeManager", fields: [managerId], references: [id])
+  reports         Employee[] @relation("EmployeeManager")
+  shiftId         String?   @map("shift_id")
+  shift           Shift?    @relation(fields: [shiftId], references: [id])
+  // ─── HRMS: pay ───
+  housingAllowance   Float  @default(0) @map("housing_allowance")
+  transportAllowance Float  @default(0) @map("transport_allowance")
+  otherAllowance     Float  @default(0) @map("other_allowance")
+  hourlyRate         Float? @map("hourly_rate")   // overtime base; defaults from basic salary
+  // ─── HRMS: UAE compliance ───
+  labourCardNo      String?   @map("labour_card_no")
+  labourCardExpiry  DateTime? @map("labour_card_expiry")
+  molPersonCode     String?   @map("mol_person_code")
+  insuranceProvider String?   @map("insurance_provider")
+  insurancePolicyNo String?   @map("insurance_policy_no")
+  insuranceExpiry   DateTime? @map("insurance_expiry")
+  medicalExpiry     DateTime? @map("medical_expiry")
+  drivingLicenseNo  String?   @map("driving_license_no")
+  drivingLicenseExpiry DateTime? @map("driving_license_expiry")
+  accommodation     String?
+  // ─── HRMS: exit ───
+  exitReason        String?   @map("exit_reason")
+  lastWorkingDay    DateTime? @map("last_working_day")
+
+  logs        EmployeeLog[]
+  assets      EmployeeAsset[]
+  cases       EmployeeCase[]
+  reviews     PerformanceReview[]
+  timesheets  Timesheet[]
+  leaveBalances LeaveBalance[]
+  account     EmployeeAccount?
+
+  // perf: 20261209100000_perf_indexes
+  @@index([status])
+  @@index([joiningDate])
   @@map("employees")
 }
 
@@ -527,6 +629,25 @@ model Attendance {
   status      String    @default("PRESENT")
   notes       String?
   createdAt   DateTime  @default(now())
+
+
+  // ─── Time tracking detail ───
+  shiftId           String?  @map("shift_id")
+  lateMinutes       Int      @default(0) @map("late_minutes")
+  earlyLeaveMinutes Int      @default(0) @map("early_leave_minutes")
+  breakMinutes      Int      @default(0) @map("break_minutes")
+  source            String   @default("MANUAL") // MANUAL | PORTAL | IMPORT | BIOMETRIC
+  clientId          String?  @map("client_id")  // site worked at (outsourced staff)
+  checkInLat        Float?   @map("check_in_lat")
+  checkInLng        Float?   @map("check_in_lng")
+  checkOutLat       Float?   @map("check_out_lat")
+  checkOutLng       Float?   @map("check_out_lng")
+  regularized       Boolean  @default(false)
+  regularizeReason  String?  @map("regularize_reason")
+  approvedById      String?  @map("approved_by_id")
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([date])
 
   @@unique([employeeId, date])
   @@map("attendance")
@@ -548,6 +669,16 @@ model Leave {
   createdAt  DateTime    @default(now())
   updatedAt  DateTime    @updatedAt
 
+
+  // ─── Leave detail ───
+  halfDay      Boolean  @default(false) @map("half_day")
+  attachment   String?
+  rejectReason String?  @map("reject_reason")
+  source       String   @default("ADMIN") // ADMIN | PORTAL
+  @@index([employeeId, startDate])
+
+  // perf: 20261209100000_perf_indexes
+  @@index([status])
   @@map("leaves")
 }
 
@@ -575,6 +706,8 @@ model Payroll {
   accountTransactions AccountTransaction[]
 
   @@unique([employeeId, month, year])
+  // perf: 20261209100000_perf_indexes
+  @@index([year, month])
   @@map("payroll")
 }
 
@@ -596,6 +729,22 @@ model Outsourcing {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
+
+  // ─── Assignment / billing ───
+  clientId        String?  @map("client_id")
+  client          Client?  @relation(fields: [clientId], references: [id])
+  billingRate     Float?   @map("billing_rate")
+  billingType     String   @default("MONTHLY") @map("billing_type") // HOURLY | DAILY | MONTHLY
+  overtimeRate    Float?   @map("overtime_rate")
+  siteLocation    String?  @map("site_location")
+  supervisorName  String?  @map("supervisor_name")
+  supervisorEmail String?  @map("supervisor_email")
+  hoursPerDay     Float    @default(8) @map("hours_per_day")
+  timesheets      Timesheet[]
+
+  // perf: 20261209100000_perf_indexes
+  @@index([employeeId])
+  @@index([clientId])
   @@map("outsourcing")
 }
 
@@ -616,6 +765,21 @@ model Document {
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
 
+
+  // ─── Document control ───
+  documentNo       String?   @map("document_no")
+  issueDate        DateTime? @map("issue_date")
+  issuingAuthority String?   @map("issuing_authority")
+  status           String    @default("VALID") // VALID | PENDING_VERIFICATION | REJECTED | RENEWAL_IN_PROGRESS | SUPERSEDED
+  verifiedById     String?   @map("verified_by_id")
+  verifiedAt       DateTime? @map("verified_at")
+  replacesId       String?   @map("replaces_id") // renewal chain
+  source           String    @default("ADMIN") // ADMIN | PORTAL
+  @@index([employeeId])
+  @@index([expiryDate])
+
+  // perf: 20261209100000_perf_indexes
+  @@index([candidateId])
   @@map("documents")
 }
 
@@ -636,6 +800,27 @@ model FollowUp {
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
 
+
+  // ─── Task fields (CRM task centre) ───
+  description    String?
+  priority       String    @default("MEDIUM") // LOW | MEDIUM | HIGH | URGENT
+  status         String    @default("OPEN")   // OPEN | IN_PROGRESS | DONE | CANCELLED
+  outcome        String?
+  remindAt       DateTime? @map("remind_at")
+  reminderSentAt DateTime? @map("reminder_sent_at")
+  dealId         String?   @map("deal_id")
+  deal           Deal?     @relation(fields: [dealId], references: [id], onDelete: SetNull)
+  contactId      String?   @map("contact_id")
+  contact        ClientContact? @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  createdById    String?   @map("created_by_id")
+
+  @@index([assignedTo, status])
+  @@index([dueDate])
+
+  // perf: 20261209100000_perf_indexes
+  @@index([clientId])
+  @@index([candidateId])
+  @@index([dealId])
   @@map("follow_ups")
 }
 
@@ -720,6 +905,18 @@ model Invoice {
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
 
+
+  // ─── Receivables ───
+  amountPaid      Float  @default(0) @map("amount_paid")
+  amountCredited  Float  @default(0) @map("amount_credited")
+  recurringInvoiceId String? @map("recurring_invoice_id")
+  payments        InvoicePayment[]
+  creditNotes     CreditNote[]
+
+  // perf: 20261209100000_perf_indexes
+  @@index([clientId])
+  @@index([docType, status])
+  @@index([issueDate])
   @@map("invoices")
 }
 
@@ -737,6 +934,8 @@ model InvoiceItem {
   sortOrder   Int      @default(0)
   createdAt   DateTime @default(now())
 
+  // perf: 20261209100000_perf_indexes
+  @@index([invoiceId])
   @@map("invoice_items")
 }
 
@@ -757,6 +956,9 @@ model ClientEnquiry {
 
   deal Deal?
 
+  // perf: 20261209100000_perf_indexes
+  @@index([status])
+  @@index([createdAt])
   @@map("client_enquiries")
 }
 
@@ -803,6 +1005,18 @@ model Deal {
   updatedAt         DateTime       @updatedAt
 
   activities Activity[]
+
+
+  // ─── Pipeline detail ───
+  contactId     String?   @map("contact_id")
+  contact       ClientContact? @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  serviceLine   String?   @map("service_line") // service slug, e.g. recruitment
+  headcount     Int?
+  feeType       String?   @map("fee_type") // PERCENT_SALARY | FIXED | MONTHLY_RATE | PER_HEAD
+  nextStep      String?   @map("next_step")
+  nextStepAt    DateTime? @map("next_step_at")
+  score         Int       @default(0)
+  tasks         FollowUp[]
 
   @@index([clientId])
   @@index([stage])
@@ -852,6 +1066,8 @@ model CandidateRegistration {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
+  // perf: 20261209100000_perf_indexes
+  @@index([status, createdAt])
   @@map("candidate_registrations")
 }
 
@@ -860,6 +1076,8 @@ enum OtpPurpose {
   COMPANY_REGISTRATION
   CANDIDATE_PASSWORD_RESET
   COMPANY_PASSWORD_RESET
+  EMPLOYEE_ACTIVATION
+  EMPLOYEE_PASSWORD_RESET
 }
 
 model OtpCode {
@@ -903,6 +1121,8 @@ model ProfileRequest {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
+  // perf: 20261209100000_perf_indexes
+  @@index([candidateId])
   @@map("profile_requests")
 }
 
@@ -917,6 +1137,8 @@ model CandidateEditHistory {
   reason      String?
   createdAt   DateTime  @default(now())
 
+  // perf: 20261209100000_perf_indexes
+  @@index([candidateId, createdAt])
   @@map("candidate_edit_history")
 }
 
@@ -972,6 +1194,8 @@ model ClientUser {
   respondedShares ProfileShare[] @relation("ClientUserResponses")
   requestedJobs   Job[]          @relation("RequestedJobs")
 
+  // perf: 20261209100000_perf_indexes
+  @@index([clientId])
   @@map("client_users")
 }
 
@@ -1098,19 +1322,45 @@ model DocumentRequest {
   @@map("document_requests")
 }
 
+/// System-wide audit trail (see src/server/audit). One row per API mutation, auth
+/// event, permission denial, export/download or system job run. `changes` holds the
+/// field-level diffs captured by the Prisma extension during that request.
 model AuditLog {
-  id        String   @id @default(cuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id])
-  action    String
-  module    String
-  recordId  String?
-  oldData   Json?
-  newData   Json?
-  ipAddress String?
-  userAgent String?
-  createdAt DateTime @default(now())
+  id         String   @id @default(cuid())
+  userId     String? // staff user (null for portal users, anonymous and system actors)
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  actorType  String   @default("staff") // staff | candidate | client | employee | system | anonymous
+  actorId    String? // id of the acting principal (User/Candidate/ClientUser/Employee id, or job name)
+  actorName  String? // snapshot, survives user deletion/renames
+  actorEmail String?
+  action     String // CREATE | UPDATE | DELETE | LOGIN | LOGIN_FAILED | EXPORT | PERMISSION_DENIED ...
+  module     String
+  recordId   String?
+  entity     String? // primary model touched, e.g. "Invoice"
+  entityId   String?
+  summary    String? // "Updated invoice INV-0042"
+  oldData    Json?
+  newData    Json? // redacted request body / extra details
+  changes    Json? // [{ model, op, id, label, fields: [{ field, from, to }] }]
+  method     String?
+  path       String?
+  statusCode Int?
+  durationMs Int?
+  success    Boolean  @default(true)
+  severity   String   @default("info") // info | warning | critical
+  source     String? // http | ai | system
+  requestId  String?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
 
+  @@index([createdAt])
+  @@index([userId, createdAt])
+  @@index([module, createdAt])
+  @@index([action, createdAt])
+  @@index([entity, entityId])
+  @@index([actorType, createdAt])
+  @@index([severity, createdAt])
   @@map("audit_logs")
 }
 
@@ -1135,6 +1385,17 @@ model ScheduledEmail {
   recipientName String? // snapshot, so history reads fine even if the source record changes later
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
+
+
+  // ─── Tracking / automation ───
+  kind          String    @default("transactional") // transactional | marketing
+  trackingToken String?   @unique @map("tracking_token")
+  openCount     Int       @default(0) @map("open_count")
+  openedAt      DateTime? @map("opened_at")
+  clickCount    Int       @default(0) @map("click_count")
+  clickedAt     DateTime? @map("clicked_at")
+  automationId  String?   @map("automation_id")
+  automation    EmailAutomation? @relation(fields: [automationId], references: [id], onDelete: SetNull)
 
   @@index([status, sendAt])
   @@index([campaignId])
@@ -1239,6 +1500,8 @@ model BankAccount {
   transactions AccountTransaction[]
   expenses     Expense[]
 
+  ledgerAccount LedgerAccount?
+
   @@map("bank_accounts")
 }
 
@@ -1301,6 +1564,8 @@ model EmailTemplate {
 
   campaigns EmailCampaign[]
 
+  automations EmailAutomation[]
+
   @@index([category])
   @@map("email_templates")
 }
@@ -1315,6 +1580,12 @@ model EmailGroup {
 
   members   EmailGroupMember[]
   campaigns EmailCampaign[]
+
+
+  // Dynamic segment: members resolved from recipientType + filters at send time
+  isDynamic     Boolean        @default(false) @map("is_dynamic")
+  recipientType RecipientType? @map("recipient_type")
+  filters       Json?
 
   @@map("email_groups")
 }
@@ -1513,4 +1784,521 @@ model PageBlock {
   createdAt   DateTime @default(now()) @map("created_at")
 
   @@map("page_blocks")
+}
+
+// ═══ Accounting: double-entry general ledger ═══════════════════════════════
+
+enum LedgerAccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  INCOME
+  EXPENSE
+}
+
+model LedgerAccount {
+  id              String            @id @default(cuid())
+  code            String            @unique
+  name            String
+  type            LedgerAccountType
+  subtype         String?           // BANK | RECEIVABLE | PAYABLE | TAX | CURRENT_ASSET | FIXED_ASSET | REVENUE | COST_OF_SALES | OPERATING_EXPENSE | PAYROLL | EQUITY | OTHER
+  description     String?
+  parentId        String?           @map("parent_id")
+  parent          LedgerAccount?    @relation("LedgerTree", fields: [parentId], references: [id])
+  children        LedgerAccount[]   @relation("LedgerTree")
+  systemKey       String?           @unique @map("system_key") // AR, AP, VAT_OUTPUT, VAT_INPUT, SALES, SALARIES, PAYROLL_PAYABLE, RETAINED_EARNINGS, OPENING_EQUITY, ...
+  bankAccountId   String?           @unique @map("bank_account_id")
+  bankAccount     BankAccount?      @relation(fields: [bankAccountId], references: [id])
+  expenseCategory ExpenseCategory?  @unique @map("expense_category")
+  isActive        Boolean           @default(true) @map("is_active")
+  createdAt       DateTime          @default(now()) @map("created_at")
+  updatedAt       DateTime          @updatedAt @map("updated_at")
+
+  lines JournalLine[]
+
+  @@index([type])
+  @@map("ledger_accounts")
+}
+
+model JournalEntry {
+  id          String        @id @default(cuid())
+  entryNo     String        @unique @map("entry_no")
+  date        DateTime
+  memo        String?
+  reference   String?
+  sourceType  String        @default("MANUAL") @map("source_type") // MANUAL | INVOICE | PAYMENT | CREDIT_NOTE | EXPENSE | EXPENSE_PAYMENT | PAYROLL | PAYROLL_PAYMENT | BANK | OPENING | REVERSAL
+  sourceId    String?       @map("source_id")
+  status      String        @default("POSTED") // POSTED | VOID
+  voidedAt    DateTime?     @map("voided_at")
+  voidReason  String?       @map("void_reason")
+  totalAmount Float         @default(0) @map("total_amount")
+  createdBy   String?       @map("created_by")
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  lines JournalLine[]
+
+  @@index([sourceType, sourceId])
+  @@index([date])
+  @@map("journal_entries")
+}
+
+model JournalLine {
+  id          String        @id @default(cuid())
+  entryId     String        @map("entry_id")
+  entry       JournalEntry  @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  accountId   String        @map("account_id")
+  account     LedgerAccount @relation(fields: [accountId], references: [id])
+  debit       Float         @default(0)
+  credit      Float         @default(0)
+  description String?
+  clientId    String?       @map("client_id")
+  employeeId  String?       @map("employee_id")
+  vendor      String?
+
+  @@index([accountId])
+  @@index([entryId])
+  @@index([clientId])
+  @@map("journal_lines")
+}
+
+model InvoicePayment {
+  id                   String    @id @default(cuid())
+  receiptNo            String    @unique @map("receipt_no")
+  invoiceId            String    @map("invoice_id")
+  invoice              Invoice   @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  date                 DateTime
+  amount               Float
+  method               String    @default("BANK_TRANSFER")
+  reference            String?
+  bankAccountId        String?   @map("bank_account_id")
+  notes                String?
+  journalEntryId       String?   @map("journal_entry_id")
+  accountTransactionId String?   @map("account_transaction_id")
+  createdBy            String?   @map("created_by")
+  createdAt            DateTime  @default(now()) @map("created_at")
+
+  @@index([invoiceId])
+  // perf: 20261209100000_perf_indexes
+  @@index([date])
+  @@map("invoice_payments")
+}
+
+model CreditNote {
+  id         String   @id @default(cuid())
+  creditNo   String   @unique @map("credit_no")
+  invoiceId  String?  @map("invoice_id")
+  invoice    Invoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  clientId   String   @map("client_id")
+  client     Client   @relation(fields: [clientId], references: [id])
+  date       DateTime
+  reason     String?
+  subtotal   Float    @default(0)
+  taxRate    Float    @default(5) @map("tax_rate")
+  tax        Float    @default(0)
+  total      Float    @default(0)
+  currency   String   @default("AED")
+  status     String   @default("ISSUED") // DRAFT | ISSUED | VOID
+  journalEntryId String? @map("journal_entry_id")
+  createdBy  String?  @map("created_by")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@index([clientId])
+  @@map("credit_notes")
+}
+
+model RecurringInvoice {
+  id                String    @id @default(cuid())
+  name              String
+  clientId          String    @map("client_id")
+  client            Client    @relation(fields: [clientId], references: [id])
+  sourceInvoiceId   String?   @map("source_invoice_id") // invoice used as the template (items, terms, design)
+  frequency         String    @default("MONTHLY") // WEEKLY | MONTHLY | QUARTERLY | YEARLY
+  intervalCount     Int       @default(1) @map("interval_count")
+  nextRunDate       DateTime  @map("next_run_date")
+  endDate           DateTime? @map("end_date")
+  dueDays           Int       @default(30) @map("due_days")
+  autoIssue         Boolean   @default(true) @map("auto_issue") // create as SENT (posted) rather than DRAFT
+  autoEmail         Boolean   @default(false) @map("auto_email")
+  isActive          Boolean   @default(true) @map("is_active")
+  lastRunAt         DateTime? @map("last_run_at")
+  runCount          Int       @default(0) @map("run_count")
+  createdBy         String?   @map("created_by")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  // perf: 20261209100000_perf_indexes
+  @@index([isActive, nextRunDate])
+  @@map("recurring_invoices")
+}
+
+// ═══ CRM ═══════════════════════════════════════════════════════════════════
+
+model ClientContact {
+  id          String   @id @default(cuid())
+  clientId    String   @map("client_id")
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name        String
+  designation String?
+  department  String?
+  email       String?
+  phone       String?
+  mobile      String?
+  linkedin    String?
+  isPrimary   Boolean  @default(false) @map("is_primary")
+  isBilling   Boolean  @default(false) @map("is_billing")
+  isDecisionMaker Boolean @default(false) @map("is_decision_maker")
+  notes       String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  deals Deal[]
+  tasks FollowUp[]
+
+  @@index([clientId])
+  @@map("client_contacts")
+}
+
+// ═══ Email automation ══════════════════════════════════════════════════════
+
+model EmailAutomation {
+  id           String         @id @default(cuid())
+  name         String
+  description  String?
+  trigger      String         // see src/server/automation/events.ts AUTOMATION_TRIGGERS
+  isActive     Boolean        @default(false) @map("is_active")
+  delayMinutes Int            @default(0) @map("delay_minutes")
+  templateId   String?        @map("template_id")
+  template     EmailTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  subject      String?
+  html         String?
+  audience     String         @default("SUBJECT") // SUBJECT | STAFF | CUSTOM
+  staffRoles   String[]       @default([]) @map("staff_roles")
+  customEmails String?        @map("custom_emails")
+  conditions   Json?
+  module       String         @default("system")
+  sendOnce     Boolean        @default(true) @map("send_once")
+  sentCount    Int            @default(0) @map("sent_count")
+  lastFiredAt  DateTime?      @map("last_fired_at")
+  createdBy    String?        @map("created_by")
+  createdAt    DateTime       @default(now()) @map("created_at")
+  updatedAt    DateTime       @updatedAt @map("updated_at")
+
+  runs            EmailAutomationRun[]
+  scheduledEmails ScheduledEmail[]
+
+  @@index([trigger, isActive])
+  @@map("email_automations")
+}
+
+model EmailAutomationRun {
+  id               String          @id @default(cuid())
+  automationId     String          @map("automation_id")
+  automation       EmailAutomation @relation(fields: [automationId], references: [id], onDelete: Cascade)
+  subjectType      String          @map("subject_type")
+  subjectId        String          @map("subject_id")
+  dedupeKey        String          @default("") @map("dedupe_key")
+  recipient        String?
+  scheduledEmailId String?         @map("scheduled_email_id")
+  createdAt        DateTime        @default(now()) @map("created_at")
+
+  @@unique([automationId, subjectType, subjectId, dedupeKey])
+  @@map("email_automation_runs")
+}
+
+model EmailSuppression {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  reason    String   @default("UNSUBSCRIBED") // UNSUBSCRIBED | BOUNCED | COMPLAINED | MANUAL
+  scope     String   @default("marketing")    // marketing | all
+  source    String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("email_suppressions")
+}
+
+// ═══ HRMS ══════════════════════════════════════════════════════════════════
+
+model EmployeeLog {
+  id         String   @id @default(cuid())
+  employeeId String   @map("employee_id")
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  category   String   // PROFILE | STATUS | CONTRACT | ASSIGNMENT | DOCUMENT | ATTENDANCE | TIMESHEET | LEAVE | PAYROLL | ASSET | CASE | REVIEW | PORTAL | NOTE | SYSTEM
+  action     String   // e.g. updated, created, approved, checked_in
+  title      String
+  details    String?
+  changes    Json?    // [{ field, label, from, to }]
+  refType    String?  @map("ref_type")
+  refId      String?  @map("ref_id")
+  actorType  String   @default("STAFF") @map("actor_type") // STAFF | EMPLOYEE | CLIENT | SYSTEM
+  actorId    String?  @map("actor_id")
+  actorName  String?  @map("actor_name")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([employeeId, createdAt])
+  @@index([category])
+  @@map("employee_logs")
+}
+
+model Shift {
+  id                 String   @id @default(cuid())
+  name               String   @unique
+  startTime          String   @map("start_time") // "08:00"
+  endTime            String   @map("end_time")   // "17:00" (may cross midnight)
+  breakMinutes       Int      @default(60) @map("break_minutes")
+  graceMinutes       Int      @default(10) @map("grace_minutes")
+  workDays           Int[]    @default([1, 2, 3, 4, 5]) @map("work_days") // 0=Sun … 6=Sat
+  overtimeAfterHours Float    @default(8) @map("overtime_after_hours")
+  isDefault          Boolean  @default(false) @map("is_default")
+  isActive           Boolean  @default(true) @map("is_active")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  employees Employee[]
+
+  @@map("shifts")
+}
+
+model Timesheet {
+  id               String      @id @default(cuid())
+  employeeId       String      @map("employee_id")
+  employee         Employee    @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  assignmentId     String?     @map("assignment_id")
+  assignment       Outsourcing? @relation(fields: [assignmentId], references: [id], onDelete: SetNull)
+  clientId         String?     @map("client_id")
+  client           Client?     @relation(fields: [clientId], references: [id])
+  periodStart      DateTime    @map("period_start")
+  periodEnd        DateTime    @map("period_end")
+  status           String      @default("DRAFT") // DRAFT | SUBMITTED | CLIENT_APPROVED | APPROVED | REJECTED | INVOICED
+  regularHours     Float       @default(0) @map("regular_hours")
+  overtimeHours    Float       @default(0) @map("overtime_hours")
+  totalHours       Float       @default(0) @map("total_hours")
+  daysWorked       Float       @default(0) @map("days_worked")
+  submittedAt      DateTime?   @map("submitted_at")
+  submittedBy      String?     @map("submitted_by")
+  clientApprovedAt DateTime?   @map("client_approved_at")
+  clientApprovedBy String?     @map("client_approved_by") // ClientUser id
+  approvedAt       DateTime?   @map("approved_at")
+  approvedById     String?     @map("approved_by_id")
+  rejectReason     String?     @map("reject_reason")
+  invoiceId        String?     @map("invoice_id")
+  payrollId        String?     @map("payroll_id")
+  notes            String?
+  createdAt        DateTime    @default(now()) @map("created_at")
+  updatedAt        DateTime    @updatedAt @map("updated_at")
+
+  entries TimesheetEntry[]
+
+  @@unique([employeeId, periodStart, periodEnd])
+  @@index([status])
+  @@index([clientId])
+  @@map("timesheets")
+}
+
+/** A day's work line: hours + what was done (doubles as the daily work log). */
+model TimesheetEntry {
+  id            String    @id @default(cuid())
+  timesheetId   String    @map("timesheet_id")
+  timesheet     Timesheet @relation(fields: [timesheetId], references: [id], onDelete: Cascade)
+  date          DateTime
+  hours         Float     @default(0)
+  overtimeHours Float     @default(0) @map("overtime_hours")
+  task          String?
+  description   String?
+  location      String?
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@index([timesheetId, date])
+  @@map("timesheet_entries")
+}
+
+model LeavePolicy {
+  id               String   @id @default(cuid())
+  code             String   @unique // ANNUAL, SICK, MATERNITY, PATERNITY, BEREAVEMENT, HAJJ, STUDY, UNPAID, COMPASSIONATE
+  name             String
+  daysPerYear      Float    @default(0) @map("days_per_year")
+  paid             Boolean  @default(true)
+  accrual          String   @default("YEARLY") // YEARLY | MONTHLY | NONE
+  carryForwardMax  Float    @default(0) @map("carry_forward_max")
+  minServiceMonths Int      @default(0) @map("min_service_months")
+  requiresDocument Boolean  @default(false) @map("requires_document")
+  gender           String?  // null = all
+  description      String?
+  color            String?
+  isActive         Boolean  @default(true) @map("is_active")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  @@map("leave_policies")
+}
+
+model LeaveBalance {
+  id         String   @id @default(cuid())
+  employeeId String   @map("employee_id")
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  year       Int
+  policyCode String   @map("policy_code")
+  entitled   Float    @default(0)
+  carried    Float    @default(0)
+  adjusted   Float    @default(0)
+  taken      Float    @default(0)
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@unique([employeeId, year, policyCode])
+  @@map("leave_balances")
+}
+
+model EmployeeAsset {
+  id         String    @id @default(cuid())
+  employeeId String    @map("employee_id")
+  employee   Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  type       String    // LAPTOP | PHONE | SIM | VEHICLE | ACCESS_CARD | UNIFORM | PPE | TOOLS | ACCOMMODATION | OTHER
+  name       String
+  serialNo   String?   @map("serial_no")
+  value      Float?
+  assignedAt DateTime  @map("assigned_at")
+  returnedAt DateTime? @map("returned_at")
+  condition  String?
+  notes      String?
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+
+  @@index([employeeId])
+  @@map("employee_assets")
+}
+
+model EmployeeCase {
+  id          String    @id @default(cuid())
+  employeeId  String    @map("employee_id")
+  employee    Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  type        String    // WARNING | COMMENDATION | INCIDENT | GRIEVANCE | TRAINING
+  severity    String    @default("LOW") // LOW | MEDIUM | HIGH
+  title       String
+  description String?
+  date        DateTime
+  status      String    @default("OPEN") // OPEN | RESOLVED | CLOSED
+  resolution  String?
+  attachment  String?
+  createdBy   String?   @map("created_by")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@index([employeeId])
+  @@map("employee_cases")
+}
+
+model PerformanceReview {
+  id           String   @id @default(cuid())
+  employeeId   String   @map("employee_id")
+  employee     Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  periodLabel  String   @map("period_label") // e.g. "2026 H2"
+  reviewDate   DateTime @map("review_date")
+  reviewerId   String?  @map("reviewer_id")
+  reviewerName String?  @map("reviewer_name")
+  rating       Float    // 1–5 overall
+  scores       Json?    // { punctuality: 4, quality: 5, teamwork: 4, safety: 5, attendance: 4 }
+  strengths    String?
+  improvements String?
+  goals        String?
+  clientFeedback String? @map("client_feedback")
+  status       String   @default("DRAFT") // DRAFT | SHARED | ACKNOWLEDGED
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@index([employeeId])
+  @@map("performance_reviews")
+}
+
+model EmployeeAccount {
+  id           String    @id @default(cuid())
+  employeeId   String    @unique @map("employee_id")
+  employee     Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  password     String?
+  refreshToken String?   @map("refresh_token")
+  isActive     Boolean   @default(true) @map("is_active")
+  invitedAt    DateTime? @map("invited_at")
+  activatedAt  DateTime? @map("activated_at")
+  lastLogin    DateTime? @map("last_login")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  @@map("employee_accounts")
+}
+
+/// One login session (refresh token) of any principal. Only the SHA-256 of the token is
+/// stored. Rotated on every refresh: the old row is revoked ("rotated") and points to the
+/// new one; all rows of one login share `familyId`. See src/server/sessions.ts.
+/// principalType: staff (users.id) | client (client_users.id) | candidate (candidates.id)
+/// | employee (employees.id). The per-account `refreshToken` columns are legacy (read once
+/// to migrate sessions issued before this table existed).
+model RefreshToken {
+  id            String    @id @default(cuid())
+  principalType String    @map("principal_type")
+  principalId   String    @map("principal_id")
+  tokenHash     String    @unique @map("token_hash")
+  familyId      String    @map("family_id")
+  userAgent     String?   @map("user_agent")
+  ip            String?
+  createdAt     DateTime  @default(now()) @map("created_at")
+  lastUsedAt    DateTime? @map("last_used_at")
+  expiresAt     DateTime  @map("expires_at")
+  revokedAt     DateTime? @map("revoked_at")
+  revokedReason String?   @map("revoked_reason")
+  replacedById  String?   @map("replaced_by_id")
+
+  @@index([principalType, principalId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+// ═══ Website analytics (first-party, cookie-less) ══════════════════════════
+
+/// One page view or conversion event from the public website. No raw IP is
+/// stored: `visitorId` is hash(ip + user agent + day + secret), so it only
+/// links hits from the same visitor on the same day. Raw rows are kept for
+/// ANALYTICS_RETENTION_MONTHS (13 by default); `AnalyticsDaily` keeps the
+/// rolled-up totals afterwards.
+model AnalyticsEvent {
+  id           String   @id @default(cuid())
+  type         String   @default("pageview") // pageview | event
+  name         String?  // event name, e.g. enquiry_submitted
+  path         String
+  title        String?
+  referrerHost String?  @map("referrer_host")
+  utmSource    String?  @map("utm_source")
+  utmMedium    String?  @map("utm_medium")
+  utmCampaign  String?  @map("utm_campaign")
+  device       String?  // desktop | mobile | tablet
+  browser      String?
+  os           String?
+  country      String?  // ISO-3166 alpha-2 from CDN headers, when present
+  visitorId    String   @map("visitor_id")
+  sessionId    String?  @map("session_id")
+  props        Json?
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@index([type, createdAt])
+  @@index([name, createdAt])
+  @@index([sessionId, createdAt])
+  @@index([path, createdAt])
+  @@map("analytics_events")
+}
+
+/// Daily roll-up of AnalyticsEvent (Asia/Dubai days). `metric` is e.g.
+/// pageviews | visitors | sessions | bounces | event, `dimension` narrows it
+/// (a path, referrer, country, "event:<name>" …; "" for the day's total).
+model AnalyticsDaily {
+  id        String   @id @default(cuid())
+  day       DateTime @db.Date
+  metric    String
+  dimension String   @default("")
+  value     Int      @default(0)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([day, metric, dimension])
+  @@index([metric, day])
+  @@map("analytics_daily")
 }

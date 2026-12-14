@@ -122,7 +122,7 @@ function renderBlock(b: EmailBlock, t: EmailTheme, base?: string): string {
         </tr>`).join('')}</table>`;
     }
     case 'callout': {
-      const tone = b.tone === 'brand' ? { bg: '#EEF5F7', border: t.primary, title: t.primary } : TONES[b.tone] || TONES.neutral;
+      const tone = b.tone === 'brand' ? { bg: '#F7F5F0', border: t.primary, title: t.primary } : TONES[b.tone] || TONES.neutral;
       return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="background:${tone.bg};border-left:4px solid ${tone.border};border-radius:${Math.min(t.radius, 8)}px;padding:16px 18px">
         ${b.title ? `<p style="margin:0 0 6px;${font};font-size:14px;font-weight:700;color:${tone.title}">${esc(b.title)}</p>` : ''}
         ${mdToHtml(b.text, t, { size: 14 }).replace(/margin:0 0 14px/g, 'margin:0 0 8px')}
@@ -173,7 +173,7 @@ function socialLinks(t: EmailTheme, color = t.primary) {
     .join(`&nbsp;&nbsp;&middot;&nbsp;&nbsp;`);
 }
 
-/** The branded frame: header, flag stripe, body, footer. */
+/** The branded frame: header, gold accent stripe, body, footer. */
 function frame(t: EmailTheme, body: string, o: RenderEmailOptions & { showHeader?: boolean; showFooter?: boolean }) {
   const W = t.contentWidth;
   const font = `font-family:${t.fontFamily}`;
@@ -191,10 +191,9 @@ function frame(t: EmailTheme, body: string, o: RenderEmailOptions & { showHeader
     </td></tr>
     ${t.showFlagStripe ? `<tr><td style="font-size:0;line-height:0">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
-        <td width="25%" height="4" bgcolor="#C8102E" style="background:#C8102E;font-size:0;line-height:0">&nbsp;</td>
-        <td width="25%" height="4" bgcolor="#00732F" style="background:#00732F;font-size:0;line-height:0">&nbsp;</td>
-        <td width="25%" height="4" bgcolor="#FFFFFF" style="background:#FFFFFF;font-size:0;line-height:0">&nbsp;</td>
-        <td width="25%" height="4" bgcolor="#000000" style="background:#000000;font-size:0;line-height:0">&nbsp;</td>
+        <td width="20%" height="3" bgcolor="#8A6D42" style="background:#8A6D42;font-size:0;line-height:0">&nbsp;</td>
+        <td width="60%" height="3" bgcolor="#C3A16A" style="background:#C3A16A;font-size:0;line-height:0">&nbsp;</td>
+        <td width="20%" height="3" bgcolor="#8A6D42" style="background:#8A6D42;font-size:0;line-height:0">&nbsp;</td>
       </tr></table></td></tr>` : ''}`;
 
   const contact = [t.footerPhone, t.footerEmail && `<a href="mailto:${esc(t.footerEmail)}" style="color:${t.muted};text-decoration:none">${esc(t.footerEmail)}</a>`,

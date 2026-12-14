@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
 import { Bot, Save, Zap, ShieldCheck, ShieldOff, Info, Search, RefreshCw, Check, ExternalLink } from 'lucide-react';
+import { LoadingOverlay, Spinner } from '@/components/ui/Loaders';
 
 interface ProviderOption { id: string; label: string; defaultModel: string; models: string[] }
 
@@ -163,28 +164,31 @@ export default function AiSettingsPage() {
             <p className="text-xs text-gray-400">Provider, model and limits for the internal assistant and public homepage widget</p>
           </div>
         </div>
-        <div className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
+        <div data-tour="ai-status" className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
           live ? 'bg-emerald-50 border-emerald-100 text-emerald-700'
           : usingEnv ? 'bg-amber-50 border-amber-100 text-amber-700'
           : 'bg-gray-50 border-gray-100 text-gray-500'
         }`}>
-          {live ? <ShieldCheck size={14} /> : <Info size={14} />}
-          {live
+          {isLoading ? <Spinner size={14} /> : live ? <ShieldCheck size={14} /> : <Info size={14} />}
+          {isLoading
+            ? <span>Checking assistant status…</span>
+            : live
             ? <span>Live: the internal assistant is active.</span>
             : usingEnv
               ? <span>Using the server&apos;s <code className="font-mono">OPENAI_API_KEY</code> fallback.</span>
               : <span>Not configured: set a key to enable the assistant.</span>}
         </div>
-        <button type="submit" disabled={save.isPending || isLoading}
-          className="btn-primary text-sm py-2 px-5 flex items-center gap-2 disabled:opacity-60">
-          <Save size={14} />{save.isPending ? 'Saving…' : 'Save Settings'}
+        <button type="submit" disabled={save.isPending || isLoading} data-tour="ai-save"
+          className="btn-primary text-sm py-2 px-5 flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed">
+          {save.isPending ? <Spinner size={14} onDark /> : <Save size={14} />}{save.isPending ? 'Saving…' : 'Save Settings'}
         </button>
       </div>
 
+      <LoadingOverlay show={isLoading} label="Loading settings…">
       <div className="grid xl:grid-cols-3 gap-4 items-start">
         {/* Main column */}
         <div className="xl:col-span-2 space-y-4">
-          <section className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4">
+          <section data-tour="ai-provider" className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4">
             <h2 className="text-sm font-bold text-gray-900">Provider &amp; Model</h2>
             <div className="grid md:grid-cols-2 gap-4">
               <div>
@@ -218,7 +222,7 @@ export default function AiSettingsPage() {
             </div>
 
             {/* Model picker */}
-            <div>
+            <div data-tour="ai-model-picker">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                 <label className="text-sm font-semibold text-gray-700">
                   Model <span className="font-mono text-xs text-primary-600 ml-1">{form.model || '—'}</span>
@@ -229,7 +233,7 @@ export default function AiSettingsPage() {
                   )}
                   <button type="button" onClick={() => modelList.refetch()} disabled={modelList.isFetching}
                     className="flex items-center gap-1 font-semibold text-primary-500 hover:underline disabled:opacity-50">
-                    <RefreshCw size={10} className={modelList.isFetching ? 'animate-spin' : ''} /> Refresh
+                    <RefreshCw size={10} className={modelList.isFetching ? 'animate-spin' : ''} /> {modelList.isFetching ? 'Loading models…' : 'Refresh'}
                   </button>
                 </div>
               </div>
@@ -254,7 +258,7 @@ export default function AiSettingsPage() {
                   <div className="grid grid-cols-[1fr_auto_auto] gap-x-4 px-3 py-1.5 text-[10px] font-bold uppercase text-gray-400 border-b border-gray-100">
                     <span>Model</span><span className="w-14 text-right">Context</span><span className="w-28 text-right">In / Out per 1M</span>
                   </div>
-                  <ul className="max-h-64 overflow-y-auto divide-y divide-gray-50">
+                  <ul aria-busy={modelList.isFetching || undefined} className={`max-h-64 overflow-y-auto divide-y divide-gray-50 transition-opacity ${modelList.isFetching ? 'opacity-50' : ''}`}>
                     {filtered.map(m => (
                       <li key={m.id}>
                         <button type="button" onClick={() => setField('model', m.id)}
@@ -272,7 +276,7 @@ export default function AiSettingsPage() {
                         </button>
                       </li>
                     ))}
-                    {!filtered.length && (
+                    {!filtered.length && !modelList.isFetching && (
                       <li className="px-3 py-4 text-xs text-gray-400 text-center">
                         No models match.
                         {search.trim() && (
@@ -301,7 +305,7 @@ export default function AiSettingsPage() {
             </div>
           </section>
 
-          <section className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4">
+          <section data-tour="ai-limits" className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4">
             <h2 className="text-sm font-bold text-gray-900">Behaviour &amp; Limits</h2>
             <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div>
@@ -337,7 +341,7 @@ export default function AiSettingsPage() {
 
         {/* Side column */}
         <div className="space-y-4">
-          <section className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4">
+          <section data-tour="ai-availability" className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4">
             <h2 className="text-sm font-bold text-gray-900">Availability</h2>
             {([
               ['enabled', 'Internal assistant', form.enabled ? 'Available to staff in the admin panel.' : 'Off: the admin assistant drawer will not respond.'],
@@ -375,18 +379,19 @@ export default function AiSettingsPage() {
             </section>
           )}
 
-          <section className="bg-white rounded-2xl border border-gray-200 p-5 space-y-3">
+          <section data-tour="ai-test" className="bg-white rounded-2xl border border-gray-200 p-5 space-y-3">
             <h2 className="text-sm font-bold text-gray-900">Test Connection</h2>
             <p className="text-xs text-gray-400">
               Tests the provider, key and model above, even before saving. With the key field blank, it uses the saved key.
             </p>
             <button type="button" onClick={() => test.mutate()} disabled={test.isPending}
-              className="btn-outline w-full text-sm py-2 px-4 flex items-center justify-center gap-2 disabled:opacity-50">
-              <Zap size={13} />{test.isPending ? 'Testing…' : 'Test Connection'}
+              className="btn-outline w-full text-sm py-2 px-4 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
+              {test.isPending ? <Spinner size={13} /> : <Zap size={13} />}{test.isPending ? 'Testing…' : 'Test Connection'}
             </button>
           </section>
         </div>
       </div>
+      </LoadingOverlay>
     </form>
   );
 }

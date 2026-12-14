@@ -1,7 +1,8 @@
 'use client';
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, Loader2, Mail } from 'lucide-react';
+import { AlertTriangle, Mail } from 'lucide-react';
+import { Spinner } from '@/components/ui/Loaders';
 
 interface Props {
   open: boolean;
@@ -13,15 +14,21 @@ interface Props {
   /** `danger` for destructive actions (red), `primary` otherwise. */
   tone?: 'primary' | 'danger';
   icon?: React.ReactNode;
+  /** While true: confirm shows a spinner, both buttons are disabled and the dialog can't be dismissed. */
   busy?: boolean;
+  /** Alias of `busy`. */
+  loading?: boolean;
+  /** Label shown on the confirm button while busy (defaults to `confirmLabel`). */
+  busyLabel?: React.ReactNode;
   onConfirm: () => void;
   onCancel: () => void;
 }
 
 /** In-app replacement for window.confirm(): branded, keyboard-friendly, covers the whole screen. */
 export default function ConfirmDialog({
-  open, title, children, confirmLabel = 'Confirm', cancelLabel = 'Cancel', tone = 'primary', icon, busy, onConfirm, onCancel,
+  open, title, children, confirmLabel = 'Confirm', cancelLabel = 'Cancel', tone = 'primary', icon, busy: busyProp, loading, busyLabel, onConfirm, onCancel,
 }: Props) {
+  const busy = !!(busyProp || loading);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onCancel(); };
@@ -51,11 +58,11 @@ export default function ConfirmDialog({
             className="px-4 py-2 text-sm font-semibold text-gray-600 border border-gray-200 rounded-xl hover:bg-gray-50 disabled:opacity-50">
             {cancelLabel}
           </button>
-          <button type="button" onClick={onConfirm} disabled={busy} autoFocus
-            className={`px-4 py-2 text-sm font-bold text-white rounded-xl flex items-center gap-2 disabled:opacity-60 ${
+          <button type="button" onClick={() => { if (!busy) onConfirm(); }} disabled={busy} autoFocus aria-busy={busy || undefined}
+            className={`px-4 py-2 text-sm font-bold text-white rounded-xl flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed ${
               danger ? 'bg-red-500 hover:bg-red-600' : 'bg-primary-400 hover:bg-primary-500'}`}>
-            {busy && <Loader2 size={14} className="animate-spin" />}
-            {confirmLabel}
+            {busy && <Spinner size={14} onDark />}
+            {busy && busyLabel ? busyLabel : confirmLabel}
           </button>
         </div>
       </div>

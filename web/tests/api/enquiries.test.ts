@@ -106,4 +106,63 @@ describe('enquiries', () => {
       await noClients.cleanup();
     }
   });
+  test('GET /enquiries is paginated when page/limit are given, a capped array otherwise', async () => {
+    const plain = await api('GET', '/enquiries', undefined, { token: admin });
+    expectStatus(plain, 200);
+    assert.ok(Array.isArray(plain.data));
+    assert.ok(plain.data.length <= 500);
+
+    const p1 = await api('GET', '/enquiries?page=1&limit=1', undefined, { token: admin });
+    expectStatus(p1, 200);
+    assert.deepEqual(Object.keys(p1.data).sort(), ['data', 'limit', 'page', 'total']);
+    assert.equal(p1.data.page, 1);
+    assert.equal(p1.data.limit, 1);
+    assert.ok(p1.data.data.length <= 1);
+    assert.ok(p1.data.total >= 1);
+    if (p1.data.total > 1) {
+      const p2 = await api('GET', '/enquiries?page=2&limit=1', undefined, { token: admin });
+      expectStatus(p2, 200);
+      assert.notEqual(p2.data.data[0].id, p1.data.data[0].id);
+    }
+    const capped = await api('GET', '/enquiries?limit=100000', undefined, { token: admin });
+    expectStatus(capped, 200);
+    assert.equal(capped.data.limit, 200);
+    const search = await api('GET', `/enquiries?search=${encodeURIComponent(`Enq Co ${TAG}`)}&limit=10`, undefined, { token: admin });
+    expectStatus(search, 200);
+    assert.ok(search.data.data.some((e: any) => e.id === enquiryId));
+    expectStatus(await api('GET', '/enquiries?status=BOGUS', undefined, { token: admin }), 400);
+  });
+
+  test('DELETE /enquiries/:id needs enquiries delete, refuses converted ones and is audited', async () => {
+    const created = await api('POST', '/enquiries/public', {
+      companyName: `Enq Delete ${TAG}`, contactName: 'Del', email: testEmail('enqdel'), phone: '+97140000003',
+    });
+    expectStatus(created, 201);
+    const id = created.data.id as string;
+    expectStatus(await api('DELETE', `/enquiries/${id}`), 401);
+
+    // MANAGER preset: enquiries view/create/edit, no delete
+    const manager = await staffWithRole('MANAGER');
+    try {
+      expectStatus(await api('DELETE', `/enquiries/${id}`, undefined, { token: manager.token }), 403);
+    } finally {
+      await manager.cleanup();
+    }
+    // the converted enquiry from the earlier test keeps its deal link
+    expectStatus(await api('DELETE', `/enquiries/${enquiryId}`, undefined, { token: admin }), 409);
+    expectStatus(await api('DELETE', '/enquiries/does-not-exist', undefined, { token: admin }), 404);
+
+    const del = await api('DELETE', `/enquiries/${id}`, undefined, { token: admin });
+    expectStatus(del, 200);
+    assert.equal(await db.clientEnquiry.count({ where: { id } }), 0);
+    expectStatus(await api('DELETE', `/enquiries/${id}`, undefined, { token: admin }), 404);
+
+    // audit entries are flushed in the background (every ~10 s)
+    let entry = null;
+    for (let i = 0; i < 30 && !entry; i++) {
+      entry = await db.auditLog.findFirst({ where: { method: 'DELETE', path: `/api/enquiries/${id}`, statusCode: 200 } });
+      if (!entry) await new Promise((r) => setTimeout(r, 1000));
+    }
+    assert.ok(entry, 'the delete is in the audit log');
+  });
 });

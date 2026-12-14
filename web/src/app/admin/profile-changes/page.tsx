@@ -1,7 +1,8 @@
 'use client';
 import { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { LoadingOverlay, Skeleton, SkeletonText, Spinner } from '@/components/ui/Loaders';
 import toast from 'react-hot-toast';
 import Link from 'next/link';
 import { CheckCircle2, XCircle, Clock, Search, UserCog, ExternalLink, FileText } from 'lucide-react';
@@ -55,10 +56,12 @@ export default function ProfileChangesPage() {
   const [search, setSearch] = useState('');
   const [notes, setNotes] = useState<Record<string, string>>({});
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isPlaceholderData } = useQuery({
     queryKey: ['profile-changes', status, search],
     queryFn: () => api.get('/profile-changes', { params: { status: status || undefined, search: search || undefined, limit: 50 } }).then(r => r.data),
+    placeholderData: keepPreviousData,
   });
+  const busy = (id: string, action: 'approve' | 'reject') => decide.isPending && decide.variables?.id === id && decide.variables?.action === action;
 
   const decide = useMutation({
     mutationFn: ({ id, action }: { id: string; action: 'approve' | 'reject' }) =>
@@ -85,14 +88,14 @@ export default function ProfileChangesPage() {
             <p className="text-xs text-gray-400">Candidate profile changes wait here until a Super Admin approves them</p>
           </div>
         </div>
-        <div className="relative">
+        <div data-tour="profile-changes-search" className="relative">
           <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
           <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search name, email, CV ID"
             className="border border-gray-200 rounded-xl pl-8 pr-3 py-2 text-sm bg-white w-64 focus:outline-none focus:ring-2 focus:ring-primary-400/30" />
         </div>
       </div>
 
-      <div className="flex gap-2 flex-wrap">
+      <div data-tour="profile-changes-tabs" className="flex gap-2 flex-wrap">
         {TABS.map(t => (
           <button key={t.key || 'all'} onClick={() => setStatus(t.key)}
             className={`text-xs font-semibold px-3 py-1.5 rounded-full border transition-all ${
@@ -102,8 +105,17 @@ export default function ProfileChangesPage() {
         ))}
       </div>
 
+      <LoadingOverlay show={isPlaceholderData}>
       {isLoading ? (
-        <p className="text-sm text-gray-400">Loading…</p>
+        <div className="grid 2xl:grid-cols-2 gap-4" aria-busy>
+          {Array.from({ length: 4 }, (_, i) => (
+            <div key={i} className="bg-white rounded-2xl border border-gray-200 p-5 space-y-3">
+              <div className="flex items-center gap-3"><div className="flex-1 space-y-1.5"><Skeleton className="h-3.5 w-1/3" /><Skeleton className="h-2.5 w-1/2" /></div><Skeleton className="h-5 w-16 rounded-full" /></div>
+              <Skeleton className="h-8 rounded-xl" />
+              <SkeletonText lines={3} />
+            </div>
+          ))}
+        </div>
       ) : !rows.length ? (
         <div className="bg-white rounded-2xl border border-gray-200 p-10 text-center">
           <CheckCircle2 size={28} className="mx-auto text-emerald-400" />
@@ -117,13 +129,13 @@ export default function ProfileChangesPage() {
             const changes: Record<string, { old: any; new: any }> = r.changes || {};
             const pending = r.status === 'PENDING';
             return (
-              <div key={r.id} className="bg-white rounded-2xl border border-gray-200 p-5 space-y-3">
+              <div key={r.id} className="min-w-0 bg-white rounded-2xl border border-gray-200 p-4 sm:p-5 space-y-3">
                 <div className="flex flex-wrap items-start gap-3">
                   <div className="flex-1 min-w-0">
                     <Link href={`/admin/candidates/${c.id}`} className="font-bold text-gray-900 hover:text-primary-500 inline-flex items-center gap-1">
                       {c.firstName} {c.lastName} <ExternalLink size={11} />
                     </Link>
-                    <p className="text-xs text-gray-400">{c.email}{c.cvId && <> · {c.cvId}</>}</p>
+                    <p className="text-xs text-gray-400 truncate" title={c.email}>{c.email}{c.cvId && <> · {c.cvId}</>}</p>
                   </div>
                   <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${STATUS_STYLES[r.status]}`}>{r.status}</span>
                   <span className="text-[11px] text-gray-400 flex items-center gap-1"><Clock size={11} /> {fmtDate(r.createdAt)}</span>
@@ -133,18 +145,18 @@ export default function ProfileChangesPage() {
                   <span className="font-bold text-gray-500">Reason: </span>{r.reason}
                 </div>
 
-                <div className="border border-gray-100 rounded-xl overflow-hidden">
-                  <div className="grid grid-cols-[120px_1fr_1fr] gap-3 px-3 py-1.5 bg-gray-50 text-[10px] font-bold uppercase text-gray-400">
+                <div data-tour="profile-change-diff" className="border border-gray-100 rounded-xl overflow-hidden">
+                  <div className="grid grid-cols-[80px_minmax(0,1fr)_minmax(0,1fr)] sm:grid-cols-[120px_minmax(0,1fr)_minmax(0,1fr)] gap-2 sm:gap-3 px-3 py-1.5 bg-gray-50 text-[10px] font-bold uppercase text-gray-400">
                     <span>Field</span><span>Current</span><span>Requested</span>
                   </div>
                   <div className="divide-y divide-gray-50">
                     {Object.entries(changes).map(([f, v]) => (
-                      <div key={f} className="grid grid-cols-[120px_1fr_1fr] gap-3 px-3 py-2 text-xs items-start">
-                        <span className="font-semibold text-gray-500">{LABELS[f] || f}</span>
-                        <span className="text-gray-500 break-words">
+                      <div key={f} className="grid grid-cols-[80px_minmax(0,1fr)_minmax(0,1fr)] sm:grid-cols-[120px_minmax(0,1fr)_minmax(0,1fr)] gap-2 sm:gap-3 px-3 py-2 text-xs items-start">
+                        <span className="font-semibold text-gray-500 [overflow-wrap:anywhere]">{LABELS[f] || f}</span>
+                        <span className="text-gray-500 [overflow-wrap:anywhere]">
                           {f === 'cvPath' || f === 'photo' ? <FileValue path={v.old} isPhoto={f === 'photo'} /> : show(v.old)}
                         </span>
-                        <span className="text-emerald-700 font-medium break-words">
+                        <span className="text-emerald-700 font-medium [overflow-wrap:anywhere]">
                           {f === 'cvPath' || f === 'photo'
                             ? (r.status === 'REJECTED' || r.status === 'WITHDRAWN' ? <span className="text-gray-400">File discarded</span> : <FileValue path={v.new} isPhoto={f === 'photo'} />)
                             : show(v.new)}
@@ -155,7 +167,7 @@ export default function ProfileChangesPage() {
                 </div>
 
                 {pending ? (
-                  <div className="flex flex-col sm:flex-row gap-2">
+                  <div data-tour="profile-change-decision" className="flex flex-col sm:flex-row gap-2">
                     <input value={notes[r.id] || ''} onChange={e => setNotes(n => ({ ...n, [r.id]: e.target.value }))}
                       placeholder="Note to candidate (required to reject)" maxLength={1000}
                       className="flex-1 border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-400/30" />
@@ -165,11 +177,11 @@ export default function ProfileChangesPage() {
                       }}
                       disabled={decide.isPending}
                       className="flex items-center justify-center gap-1.5 border border-red-200 text-red-600 hover:bg-red-50 font-semibold text-sm px-4 py-2 rounded-xl disabled:opacity-50">
-                      <XCircle size={14} /> Reject
+                      {busy(r.id, 'reject') ? <Spinner size={14} /> : <XCircle size={14} />} Reject
                     </button>
                     <button onClick={() => decide.mutate({ id: r.id, action: 'approve' })} disabled={decide.isPending}
                       className="flex items-center justify-center gap-1.5 bg-emerald-500 hover:bg-emerald-600 text-white font-semibold text-sm px-4 py-2 rounded-xl disabled:opacity-50">
-                      <CheckCircle2 size={14} /> Approve
+                      {busy(r.id, 'approve') ? <Spinner size={14} onDark /> : <CheckCircle2 size={14} />} Approve
                     </button>
                   </div>
                 ) : r.reviewedAt && (
@@ -183,6 +195,7 @@ export default function ProfileChangesPage() {
           })}
         </div>
       )}
+      </LoadingOverlay>
     </div>
   );
 }

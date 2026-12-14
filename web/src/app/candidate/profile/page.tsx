@@ -4,8 +4,9 @@ import { createPortal } from 'react-dom';
 import { useCandidateAuth, candidateApi } from '@/lib/candidateAuth';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { Camera, Upload, Plus, X, Save, Eye, EyeOff, Lock, Loader2, PlayCircle, AlertCircle, Clock, CheckCircle2, XCircle } from 'lucide-react';
+import { Camera, Upload, Plus, X, Save, Eye, EyeOff, Lock, PlayCircle, AlertCircle, Clock, CheckCircle2, XCircle } from 'lucide-react';
 import YouTubeEmbed from '@/components/YouTubeEmbed';
+import { PageSkeleton, Skeleton, Spinner } from '@/components/ui/Loaders';
 import { isValidYouTubeUrl } from '@/lib/youtube';
 
 const API = process.env.NEXT_PUBLIC_API_URL || '';
@@ -153,9 +154,7 @@ export default function CandidateProfilePage() {
   }
 
   if (isLoading) return (
-    <div className="flex items-center justify-center h-64">
-      <Loader2 size={24} className="animate-spin text-gray-400" />
-    </div>
+    <div className="p-4 sm:p-6 w-full"><PageSkeleton variant="form" /></div>
   );
 
   const photoUrl = photoPreview
@@ -173,7 +172,7 @@ export default function CandidateProfilePage() {
           disabled={updateMutation.isPending || !!pendingRequest}
           className="btn-primary text-sm py-2.5 px-5 disabled:opacity-60"
         >
-          {pendingRequest ? <><Clock size={14} /> Awaiting approval</> : <><Save size={14} /> Save</>}
+          {pendingRequest ? <><Clock size={14} /> Awaiting approval</> : updateMutation.isPending ? <><Spinner size={14} onDark /> Saving…</> : <><Save size={14} /> Save</>}
         </button>
       </div>
 
@@ -191,8 +190,8 @@ export default function CandidateProfilePage() {
               </p>
             </div>
             <button onClick={() => withdrawMutation.mutate(pendingRequest.id)} disabled={withdrawMutation.isPending}
-              className="text-xs font-bold text-amber-700 hover:underline shrink-0 disabled:opacity-50">
-              {withdrawMutation.isPending ? 'Withdrawing…' : 'Withdraw'}
+              className="text-xs font-bold text-amber-700 hover:underline shrink-0 disabled:opacity-50 inline-flex items-center gap-1.5">
+              {withdrawMutation.isPending ? <><Spinner size={12} /> Withdrawing…</> : 'Withdraw'}
             </button>
           </div>
           <ChangeTable changes={pendingRequest.changes} />
@@ -233,7 +232,7 @@ export default function CandidateProfilePage() {
               </button>
               <button type="button" onClick={() => updateMutation.mutate()} disabled={updateMutation.isPending || reason.trim().length < 3}
                 className="flex-1 btn-primary justify-center text-sm py-2.5 rounded-xl disabled:opacity-60">
-                {updateMutation.isPending ? <><Loader2 size={14} className="animate-spin" /> Sending…</> : 'Submit for approval'}
+                {updateMutation.isPending ? <><Spinner size={14} onDark /> {photoFile || cvFile ? 'Uploading…' : 'Sending…'}</> : 'Submit for approval'}
               </button>
             </div>
           </div>
@@ -242,7 +241,7 @@ export default function CandidateProfilePage() {
       )}
 
       {/* Photo */}
-      <div className="bg-white rounded-2xl border border-gray-200 p-5 flex items-center gap-5">
+      <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-5 flex items-center gap-5">
         <div className="relative shrink-0">
           <div className="w-20 h-20 rounded-full overflow-hidden bg-primary-50 flex items-center justify-center border-2 border-primary-100">
             {photoUrl
@@ -425,7 +424,7 @@ export default function CandidateProfilePage() {
             </Field>
           </Grid2>
           <button type="submit" disabled={pwMutation.isPending} className="btn-primary text-sm py-2.5 disabled:opacity-60">
-            {pwMutation.isPending ? 'Updating…' : <><Lock size={13} /> Update Password</>}
+            {pwMutation.isPending ? <><Spinner size={14} onDark /> Updating…</> : <><Lock size={13} /> Update Password</>}
           </button>
           <p className="text-[11px] text-gray-400">Changing your password signs out your other devices.</p>
         </form>
@@ -434,7 +433,7 @@ export default function CandidateProfilePage() {
       {/* Change log — the same audit trail admin sees, scoped to this candidate */}
       <Section title="Profile Change History">
         {historyLoading ? (
-          <p className="text-xs text-gray-400">Loading…</p>
+          <div className="space-y-2" aria-busy>{[0, 1, 2].map(i => <Skeleton key={i} className="h-11 rounded-xl" />)}</div>
         ) : (history || []).length === 0 ? (
           <p className="text-xs text-gray-400">No changes recorded yet. Edits you or Al Khadim make will appear here.</p>
         ) : (
@@ -451,7 +450,7 @@ export default function CandidateProfilePage() {
           disabled={updateMutation.isPending || !!pendingRequest}
           className="w-full btn-primary text-sm py-3 justify-center rounded-xl disabled:opacity-60"
         >
-          {pendingRequest ? <><Clock size={14} /> Awaiting approval</> : <><Save size={14} /> Submit Changes for Approval</>}
+          {pendingRequest ? <><Clock size={14} /> Awaiting approval</> : updateMutation.isPending ? <><Spinner size={14} onDark /> Submitting…</> : <><Save size={14} /> Submit Changes for Approval</>}
         </button>
       </div>
     </div>
@@ -460,7 +459,7 @@ export default function CandidateProfilePage() {
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="bg-white rounded-2xl border border-gray-200 p-5">
+    <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-5">
       <h3 className="text-sm font-bold text-gray-900 mb-4 pb-3 border-b border-gray-100">{title}</h3>
       <div className="space-y-3">{children}</div>
     </div>

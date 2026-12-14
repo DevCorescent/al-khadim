@@ -2,6 +2,7 @@
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth';
+import { InlineLoader } from '@/components/ui/Loaders';
 
 interface RequireRoleProps {
   allow: string[];
@@ -27,9 +28,7 @@ export default function RequireRole({ allow, children }: RequireRoleProps) {
 
   if (!_hasHydrated) {
     return (
-      <div className="min-h-[50vh] flex items-center justify-center">
-        <div className="w-8 h-8 border-2 border-primary-400 border-t-transparent rounded-full animate-spin" />
-      </div>
+      <InlineLoader label="Checking access…" size={22} className="min-h-[50vh]" />
     );
   }
 

@@ -12,9 +12,59 @@ export interface ToolTable {
   rows: Record<string, any>[];
 }
 
+export interface ToolChart {
+  type: 'bar' | 'line' | 'pie';
+  xKey: string;
+  series: { key: string; label: string }[];
+  /** Defaults to table.rows. */
+  data?: Record<string, any>[];
+}
+
+export type PendingFieldInput = 'text' | 'textarea' | 'date' | 'datetime' | 'number' | 'select';
+
+export interface PendingField {
+  key: string;
+  label: string;
+  value: string | number | null;
+  editable?: boolean;
+  input?: PendingFieldInput;
+  options?: string[];
+}
+
+/** A proposed action awaiting the user's confirmation (server: src/server/ai/pendingActions.ts). */
+export interface PendingAction {
+  id: string;
+  kind: string;
+  title: string;
+  summary: string;
+  fields: PendingField[];
+  permission: { module: string; action: string };
+  status: 'PENDING' | 'EXECUTING' | 'CONFIRMED' | 'CANCELLED' | 'FAILED';
+  createdAt: string;
+  expiresAt: string;
+  result?: { message: string; href?: string | null; recordId?: string | null };
+  error?: string | null;
+  decidedAt?: string;
+  decidedBy?: string;
+}
+
+/** Step-by-step guide block from the getTutorial tool. */
+export interface GuideBlock {
+  tutorialId: string;
+  title: string;
+  summary: string;
+  category: string;
+  route: string;
+  minutes: number;
+  steps: { title: string; body: string; route: string | null; tip: string | null; hasTarget: boolean }[];
+}
+
 export interface StructuredResult {
   summary: string;
   table?: ToolTable;
+  chart?: ToolChart;
+  pendingAction?: PendingAction;
+  guide?: GuideBlock;
 }
 
 export interface ToolResultEvent extends StructuredResult {
@@ -26,6 +76,14 @@ export interface ToolResultEvent extends StructuredResult {
 export type AssistantBlock =
   | { type: 'text'; content: string }
   | { type: 'tool_result'; result: ToolResultEvent };
+
+/** A tool the model is currently running ("Checking invoices…" chip). */
+export interface ToolActivity {
+  id: string;
+  name: string;
+  label: string;
+  done?: boolean;
+}
 
 export type ChatRole = 'SYSTEM' | 'USER' | 'ASSISTANT' | 'TOOL';
 
@@ -42,6 +100,16 @@ export interface UiMessage {
   error?: string;
   /** Curated follow-up questions suggested after this turn (admin turns only). */
   quickActions?: string[];
+  /** Tool calls of this turn, for the live activity chips. */
+  activity?: ToolActivity[];
+  /** True once the turn finished streaming (enables confirm buttons). */
+  complete?: boolean;
+}
+
+export interface WelcomeSuggestions {
+  groups: { ask: string[]; report: string[]; automate: string[]; learn: string[] };
+  canAct: boolean;
+  toolCount: number;
 }
 
 export interface ConversationSummary {

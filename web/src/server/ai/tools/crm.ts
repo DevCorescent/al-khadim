@@ -4,9 +4,9 @@
  */
 import { prisma } from '@/lib/prisma';
 import type { AiTool } from './_registry';
+import { dateRange, dubaiKey, thisYear } from './_util';
 
-const CRM_ROLES = ['SUPER_ADMIN', 'ADMIN', 'MANAGER'];
-const CRM_SUMMARY_ROLES = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'VIEWER'];
+const CLIENTS_VIEW = { module: 'clients', action: 'view' };
 
 const CLIENT_STATUSES = ['PENDING', 'APPROVED', 'REJECTED'];
 const DEAL_STAGES = ['LEAD', 'QUALIFIED', 'PROPOSAL', 'NEGOTIATION', 'WON', 'LOST'];
@@ -27,7 +27,7 @@ const tools: AiTool[] = [
       },
       additionalProperties: false,
     },
-    allowedRoles: CRM_ROLES,
+    permission: CLIENTS_VIEW, group: 'ask',
     handler: async (args) => {
       const where: any = {};
       if (args.status) where.status = args.status;
@@ -68,7 +68,7 @@ const tools: AiTool[] = [
       },
       additionalProperties: false,
     },
-    allowedRoles: CRM_ROLES,
+    permission: CLIENTS_VIEW, group: 'ask',
     handler: async (args) => {
       const where: any = {};
       if (args.stage) where.stage = args.stage;
@@ -101,7 +101,7 @@ const tools: AiTool[] = [
     name: 'getSalesPipelineReport',
     description: 'Get a full sales funnel view: count and total value of deals grouped by stage, including won and lost.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
-    allowedRoles: CRM_SUMMARY_ROLES,
+    permission: CLIENTS_VIEW, group: 'report',
     handler: async () => {
       const groups = await prisma.deal.groupBy({ by: ['stage'], _count: { _all: true }, _sum: { value: true } });
       const total = groups.reduce((s, g) => s + g._count._all, 0);
@@ -113,7 +113,14 @@ const tools: AiTool[] = [
           return { stage, count: g?._count._all || 0, value: g?._sum.value || 0 };
         }),
       };
-      return { summary: `${total} deal${total === 1 ? '' : 's'} across the pipeline, worth ${totalValue.toLocaleString()} AED total.`, table };
+      const open = groups.filter((g) => g.stage !== 'WON' && g.stage !== 'LOST');
+      const openCount = open.reduce((s, g) => s + g._count._all, 0);
+      const openValue = open.reduce((s, g) => s + (g._sum.value || 0), 0);
+      return {
+        summary: `${total} deal${total === 1 ? '' : 's'} in total (all time), worth ${Math.round(totalValue).toLocaleString()} AED. Open pipeline (LEAD→NEGOTIATION): ${openCount} deal${openCount === 1 ? '' : 's'} worth ${Math.round(openValue).toLocaleString()} AED; won and lost deals are listed separately in the table.`,
+        table,
+        chart: { type: 'bar', xKey: 'stage', series: [{ key: 'count', label: 'Deals' }] },
+      };
     },
   },
   {
@@ -127,11 +134,9 @@ const tools: AiTool[] = [
       },
       additionalProperties: false,
     },
-    allowedRoles: CRM_SUMMARY_ROLES,
+    permission: CLIENTS_VIEW, group: 'report',
     handler: async (args) => {
-      const now = new Date();
-      const from = args.fromDate ? new Date(args.fromDate) : new Date(now.getFullYear(), 0, 1);
-      const to = args.toDate ? new Date(args.toDate) : new Date(now.getFullYear(), 11, 31, 23, 59, 59);
+      const { from, to } = dateRange(args, thisYear());
       const deals = await prisma.deal.findMany({
         where: { stage: { in: ['WON', 'LOST'] }, actualCloseDate: { gte: from, lte: to } },
         select: { stage: true, value: true },
@@ -149,7 +154,7 @@ const tools: AiTool[] = [
         ],
       };
       return {
-        summary: `${deals.length} closed deal${deals.length === 1 ? '' : 's'} between ${from.toDateString()} and ${to.toDateString()}: ${won.length} won, ${lost.length} lost (${winRate}% win rate).`,
+        summary: `${deals.length} closed deal${deals.length === 1 ? '' : 's'} closed ${dubaiKey(from)} to ${dubaiKey(to)}: ${won.length} won, ${lost.length} lost (${winRate}% win rate).`,
         table,
       };
     },
@@ -166,7 +171,7 @@ const tools: AiTool[] = [
       },
       additionalProperties: false,
     },
-    allowedRoles: CRM_ROLES,
+    permission: CLIENTS_VIEW, group: 'ask',
     handler: async (args) => {
       const where: any = {};
       if (args.type) where.type = args.type;

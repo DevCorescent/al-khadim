@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
+import { Skeleton, Spinner } from '@/components/ui/Loaders';
 import { formatDistanceToNow } from 'date-fns';
 import {
   StickyNote, Phone, Users, Mail, CheckSquare, ArrowRightLeft, Sparkles, Send,
@@ -22,12 +23,12 @@ const LOGGABLE_TYPES = [
 ];
 
 const TYPE_META: Record<string, { icon: any; color: string }> = {
-  NOTE: { icon: StickyNote, color: '#f59e0b' },
-  CALL: { icon: Phone, color: '#3b82f6' },
-  MEETING: { icon: Users, color: '#a855f7' },
-  EMAIL: { icon: Mail, color: '#6366f1' },
-  TASK: { icon: CheckSquare, color: '#10b981' },
-  STAGE_CHANGE: { icon: ArrowRightLeft, color: '#ec4899' },
+  NOTE: { icon: StickyNote, color: '#C3A16A' },
+  CALL: { icon: Phone, color: '#5F7891' },
+  MEETING: { icon: Users, color: '#8A6D42' },
+  EMAIL: { icon: Mail, color: '#102638' },
+  TASK: { icon: CheckSquare, color: '#1F8A57' },
+  STAGE_CHANGE: { icon: ArrowRightLeft, color: '#D2B88C' },
   SYSTEM: { icon: Sparkles, color: '#94a3b8' },
 };
 
@@ -73,7 +74,7 @@ export default function ActivityTimeline({ clientId, dealId }: ActivityTimelineP
   return (
     <div className="space-y-5">
       {/* Composer */}
-      <div className="bg-white rounded-2xl border border-gray-200 p-4">
+      <div className="bg-white rounded-2xl border border-gray-200 p-4" data-tour="crm-activity-composer">
         <div className="flex items-center gap-2 mb-3">
           <select
             value={type}
@@ -93,11 +94,12 @@ export default function ActivityTimeline({ clientId, dealId }: ActivityTimelineP
         />
         <div className="flex justify-end mt-2.5">
           <button
+            data-tour="crm-activity-log"
             onClick={() => content.trim() && logMutation.mutate()}
             disabled={!content.trim() || logMutation.isPending}
             className="btn-primary text-xs py-2 px-4 disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            <Send size={13} /> {logMutation.isPending ? 'Logging…' : 'Log'}
+            {logMutation.isPending ? <Spinner size={13} onDark /> : <Send size={13} />} {logMutation.isPending ? 'Logging…' : 'Log'}
           </button>
         </div>
       </div>
@@ -107,8 +109,16 @@ export default function ActivityTimeline({ clientId, dealId }: ActivityTimelineP
         <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-4">Activity Feed</p>
 
         {isLoading && (
-          <div className="flex items-center justify-center py-10">
-            <div className="w-6 h-6 border-2 border-primary-200 border-t-primary-500 rounded-full animate-spin" />
+          <div className="space-y-5" role="status" aria-label="Loading activity">
+            {Array.from({ length: 4 }, (_, i) => (
+              <div key={i} className="flex items-start gap-4">
+                <Skeleton className="w-8 h-8 rounded-full shrink-0" />
+                <div className="flex-1 min-w-0 space-y-2 pt-0.5">
+                  <Skeleton className="h-3" style={{ width: `${60 + (i * 11) % 30}%` }} />
+                  <Skeleton className="h-2.5 w-24" />
+                </div>
+              </div>
+            ))}
           </div>
         )}
 

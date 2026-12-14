@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import api from '@/lib/api';
 import DataTable from '@/components/admin/DataTable';
 import Link from 'next/link';
@@ -9,7 +9,7 @@ import { Eye, EyeOff, Users2, User } from 'lucide-react';
 
 const columns = [
   {
-    key: 'candidate', label: 'Candidate',
+    key: 'candidate', label: 'Candidate', primary: true,
     render: (v: any) => (
       <div className="flex items-center gap-2">
         <div className="w-7 h-7 rounded-full bg-primary-100 text-primary-600 text-xs font-bold flex items-center justify-center shrink-0">
@@ -20,9 +20,9 @@ const columns = [
     ),
     exportValue: (r: any) => `${r.candidate?.firstName || ''} ${r.candidate?.lastName || ''}`.trim(),
   },
-  { key: 'industry', label: 'Industry', render: (v: any) => v?.name || '—' },
+  { key: 'industry', label: 'Industry', hideBelow: 'lg', render: (v: any) => v?.name || '—' },
   {
-    key: 'visibility', label: 'Visibility',
+    key: 'visibility', label: 'Visibility', nowrap: true,
     render: (v: string, row: any) => v === 'PUBLIC' ? (
       <div className="flex items-center gap-1.5">
         <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 flex items-center gap-1"><Eye size={10} /> Public</span>
@@ -33,8 +33,8 @@ const columns = [
       <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-500 flex items-center gap-1 w-fit"><EyeOff size={10} /> Private</span>
     ),
   },
-  { key: 'updatedByUser', label: 'Updated By', render: (v: any) => v?.name || '—' },
-  { key: 'updatedAt', label: 'Last Updated', render: (v: string) => new Date(v).toLocaleDateString('en-AE', { day: 'numeric', month: 'short', year: 'numeric' }) },
+  { key: 'updatedByUser', label: 'Updated By', hideBelow: 'xl', render: (v: any) => v?.name || '—' },
+  { key: 'updatedAt', label: 'Last Updated', hideBelow: 'lg', nowrap: true, render: (v: string) => new Date(v).toLocaleDateString('en-AE', { day: 'numeric', month: 'short', year: 'numeric' }) },
 ];
 
 export default function CandidateTrackingListPage() {
@@ -42,10 +42,11 @@ export default function CandidateTrackingListPage() {
   const [industry, setIndustry] = useState('');
   const { data: templates } = useTrackingTemplates();
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isFetching } = useQuery({
     queryKey: ['candidate-tracking-list', page, industry],
     queryFn: () => api.get('/candidate-tracking', { params: { page, limit: 20, industry: industry || undefined } }).then(r => r.data),
     staleTime: 0,
+    placeholderData: keepPreviousData,
   });
 
   return (
@@ -57,9 +58,10 @@ export default function CandidateTrackingListPage() {
       page={page}
       limit={20}
       isLoading={isLoading}
+      isFetching={isFetching}
       onPageChange={setPage}
       extraActions={
-        <select value={industry} onChange={e => setIndustry(e.target.value)} className="border border-gray-200 rounded-lg text-sm px-3 py-2">
+        <select data-tour="tracking-industry-filter" value={industry} onChange={e => setIndustry(e.target.value)} className="border border-gray-200 rounded-lg text-sm px-3 py-2">
           <option value="">All industries</option>
           {Object.entries(templates || {}).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
         </select>

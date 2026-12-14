@@ -12,6 +12,9 @@
     "db:generate": "prisma generate",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "prisma db seed",
+    "db:seed:demo": "tsx scripts/seed-demo.ts",
+    "db:seed:demo:clean": "tsx scripts/seed-demo-clean.ts",
+    "admin:set-password": "tsx scripts/set-admin-password.ts",
     "test:server": "node scripts/test-server.mjs",
     "test:api": "tsx --test --test-concurrency=1 \"tests/api/**/*.test.ts\""
   },

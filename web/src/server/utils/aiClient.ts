@@ -113,34 +113,37 @@ export interface AiClientResult {
 }
 
 const SETTINGS_CACHE_MS = 30_000;
-let _settingsCache: any; // undefined = not loaded yet, null = loaded, no DB row
-let _settingsCachedAt = 0;
-
-let _client: OpenAI | null = null;
-let _clientKey: string | null = null;
+// Kept on globalThis (like the staff/permission caches in ../auth.ts and ../permissions.ts):
+// every route bundle evaluates this module, so module-level variables would give each route
+// its own cache and invalidateAiSettingsCache() from the settings route would not reach
+// the chat routes until their TTL ran out.
+type AiState = { settings: any; at: number; client: OpenAI | null; clientKey: string | null };
+const gAi = globalThis as unknown as { __akAiState?: AiState };
+// settings: undefined = not loaded yet, null = loaded, no DB row
+const S: AiState = gAi.__akAiState ?? (gAi.__akAiState = { settings: undefined, at: 0, client: null, clientKey: null });
 
 /** Read the admin-managed AI config (SiteConfig key "ai"), cached briefly. */
 export async function loadAiSettings(): Promise<any> {
-  if (_settingsCache !== undefined && Date.now() - _settingsCachedAt < SETTINGS_CACHE_MS) {
-    return _settingsCache;
+  if (S.settings !== undefined && Date.now() - S.at < SETTINGS_CACHE_MS) {
+    return S.settings;
   }
   try {
     const row = await prisma.siteConfig.findUnique({ where: { key: 'ai' } });
-    _settingsCache = row?.value || null;
+    S.settings = row?.value || null;
   } catch (err: any) {
     console.error('[aiClient] failed to load AI settings from DB, falling back to env:', err.message);
-    _settingsCache = null;
+    S.settings = null;
   }
-  _settingsCachedAt = Date.now();
-  return _settingsCache;
+  S.at = Date.now();
+  return S.settings;
 }
 
 /** Call after the AI settings are saved so the next request picks them up immediately. */
 export function invalidateAiSettingsCache() {
-  _settingsCache = undefined;
-  _settingsCachedAt = 0;
-  _client = null;
-  _clientKey = null;
+  S.settings = undefined;
+  S.at = 0;
+  S.client = null;
+  S.clientKey = null;
 }
 
 /** DB settings (if enabled+configured) win; otherwise fall back to OPENAI_API_KEY env. */
@@ -194,13 +197,13 @@ export async function getClient(): Promise<AiClientResult> {
   }
 
   const key = `${config.apiKey}:${config.model}:${config.baseUrl ?? ''}`;
-  if (!_client || _clientKey !== key) {
+  if (!S.client || S.clientKey !== key) {
     // baseURL undefined => the SDK's default (api.openai.com).
-    _client = new OpenAI({ apiKey: config.apiKey, baseURL: config.baseUrl });
-    _clientKey = key;
+    S.client = new OpenAI({ apiKey: config.apiKey, baseURL: config.baseUrl });
+    S.clientKey = key;
   }
 
-  return { configured: true, client: _client, ...config };
+  return { configured: true, client: S.client, ...config };
 }
 
 /**

@@ -1,0 +1,12 @@
+node_modules
+node_modules.nosync
+.next
+.next*
+.env
+.env.*
+!.env.example
+uploads
+tests
+docs
+*.log
+.git

@@ -8,6 +8,7 @@ import { Lock, ClipboardList, FileText, Download, Eye } from 'lucide-react';
 import ProfileShareView from '@/components/company/ProfileShareView';
 import IndustryTrackingTabs from '@/components/IndustryTrackingTabs';
 import DocumentPreviewModal from '@/components/DocumentPreviewModal';
+import { PageSkeleton, Spinner } from '@/components/ui/Loaders';
 import { isViewableMime, mimeFromResponse, previewUrlFromResponse, saveResponseAsFile } from '@/lib/fileDownload';
 
 const API = process.env.NEXT_PUBLIC_API_URL || '';
@@ -35,6 +36,9 @@ export default function PublicShareViewPage() {
 
   const [preview, setPreview] = useState<{ title: string; url: string | null; mimeType?: string | null; loading: boolean; download: () => void } | null>(null);
 
+  /** Document currently downloading, for button spinners. */
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
   function closePreview() {
     setPreview(p => {
       if (p?.url) URL.revokeObjectURL(p.url);
@@ -43,11 +47,15 @@ export default function PublicShareViewPage() {
   }
 
   async function handleDocDownload(reqId: string, title: string) {
+    if (downloadingId === reqId) return;
+    setDownloadingId(reqId);
     try {
       const res = await axios.get(`${API}/api/profile-shares/public/${token}/document-requests/${reqId}/download`, { responseType: 'blob' });
       saveResponseAsFile(res, title);
     } catch {
       toast.error('Failed to download document');
+    } finally {
+      setDownloadingId(null);
     }
   }
 
@@ -69,12 +77,16 @@ export default function PublicShareViewPage() {
   }
 
   async function handleDownload(docId: string, title: string) {
+    if (downloadingId === docId) return;
+    setDownloadingId(docId);
     try {
       const res = await axios.get(`${API}/api/profile-shares/public/${token}/documents/${docId}/download`, { responseType: 'blob' });
       // Name and type come from the response headers, so a CV saves as a .pdf.
       saveResponseAsFile(res, title);
     } catch {
       toast.error('Failed to download document');
+    } finally {
+      setDownloadingId(null);
     }
   }
 
@@ -96,7 +108,7 @@ export default function PublicShareViewPage() {
   }
 
   if (loading) {
-    return <div className="min-h-screen flex items-center justify-center"><div className="w-6 h-6 border-2 border-primary-400 border-t-transparent rounded-full animate-spin" /></div>;
+    return <div className="min-h-screen bg-gray-50 py-8 px-4"><PageSkeleton variant="detail" /></div>;
   }
 
   if (error) {
@@ -119,7 +131,7 @@ export default function PublicShareViewPage() {
         <span className="text-xs text-gray-400 ml-2">Shared candidate profile</span>
       </div>
       <ProfileShareView data={data} mode="public" onDownload={handleDownload}
-        onView={handleView} />
+        onView={handleView} downloadingId={downloadingId} />
 
       {docRequests && docRequests.length > 0 && (
         <div className="w-full mt-5">
@@ -139,9 +151,10 @@ export default function PublicShareViewPage() {
                 </button>
                 <button
                   onClick={() => handleDocDownload(r.id, r.title)}
-                  className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 hover:text-gray-900 border border-gray-200 hover:border-gray-400 rounded-full px-3 py-1.5 transition-colors shrink-0"
+                  disabled={downloadingId === r.id}
+                  className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 hover:text-gray-900 border border-gray-200 hover:border-gray-400 rounded-full px-3 py-1.5 transition-colors shrink-0 disabled:opacity-60"
                 >
-                  <Download size={13} /> <span className="hidden sm:inline">Download</span>
+                  {downloadingId === r.id ? <Spinner size={13} /> : <Download size={13} />} <span className="hidden sm:inline">Download</span>
                 </button>
               </div>
             ))}

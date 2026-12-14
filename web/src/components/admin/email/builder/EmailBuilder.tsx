@@ -173,7 +173,7 @@ export default function EmailBuilder({ value, onChange, theme, assetBase, tags, 
     if (!style) {
       style = doc.createElement('style');
       style.id = 'ak-builder-style';
-      style.textContent = '[data-ak-block]{cursor:pointer;outline-offset:2px}[data-ak-block]:hover{outline:2px dashed rgba(198,161,91,.8)}[data-ak-block].ak-sel{outline:2px solid #C6A15B}';
+      style.textContent = '[data-ak-block]{cursor:pointer;outline-offset:2px}[data-ak-block]:hover{outline:2px dashed rgba(195,161,106,.8)}[data-ak-block].ak-sel{outline:2px solid #C3A16A}';
       doc.head.appendChild(style);
       doc.addEventListener('click', e => {
         e.preventDefault();
@@ -213,7 +213,7 @@ export default function EmailBuilder({ value, onChange, theme, assetBase, tags, 
       <div className="grid gap-4 lg:grid-cols-[360px_minmax(0,1fr)] 2xl:grid-cols-[210px_340px_minmax(0,1fr)] items-start">
         {/* Palette + document */}
         <div className="space-y-4 lg:col-start-1 2xl:row-start-1 2xl:sticky 2xl:top-4">
-          <div className="bg-gray-50 rounded-2xl border border-gray-200 p-3">
+          <div data-tour="email-builder-blocks" className="bg-gray-50 rounded-2xl border border-gray-200 p-3">
             <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-gray-400 mb-2 px-1">Blocks — drag or click</p>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 2xl:grid-cols-2 gap-2">
               {EMAIL_BLOCKS.map(b => (
@@ -221,7 +221,7 @@ export default function EmailBuilder({ value, onChange, theme, assetBase, tags, 
               ))}
             </div>
           </div>
-          <div className="bg-white rounded-2xl border border-gray-200 p-3">
+          <div data-tour="email-builder-settings" className="bg-white rounded-2xl border border-gray-200 p-3">
             <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-gray-400 mb-3 px-1">Email settings</p>
             <FieldList fields={docFields} value={design.settings} onChange={v => commit({ ...design, settings: v })} />
           </div>
@@ -229,7 +229,7 @@ export default function EmailBuilder({ value, onChange, theme, assetBase, tags, 
 
         {/* Structure + selected block */}
         <div className="space-y-4 lg:col-start-1 2xl:col-start-2 2xl:row-start-1">
-          <div className="bg-white rounded-2xl border border-gray-200 p-3">
+          <div data-tour="email-builder-structure" className="bg-white rounded-2xl border border-gray-200 p-3">
             <div className="flex items-center justify-between mb-2 px-1">
               <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-gray-400">Structure ({design.blocks.length})</p>
               <div className="flex gap-1">
@@ -296,7 +296,7 @@ export default function EmailBuilder({ value, onChange, theme, assetBase, tags, 
         </div>
 
         {/* Preview */}
-        <div className="min-w-0 lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:sticky lg:top-4 2xl:col-start-3 2xl:row-span-1">
+        <div data-tour="email-builder-preview" className="min-w-0 lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:sticky lg:top-4 2xl:col-start-3 2xl:row-span-1">
           <div className="flex items-center justify-between gap-2 mb-2">
             <div className="flex p-0.5 rounded-lg bg-gray-100">
               {([['desktop', Laptop], ['mobile', Smartphone]] as const).map(([d, I]) => (
@@ -307,7 +307,7 @@ export default function EmailBuilder({ value, onChange, theme, assetBase, tags, 
               ))}
             </div>
             <div className="relative">
-              <button type="button" onClick={() => setTestOpen(o => !o)}
+              <button type="button" onClick={() => setTestOpen(o => !o)} data-tour="email-builder-send-test"
                 className="flex items-center gap-1.5 h-8 px-3 rounded-lg border border-gray-200 bg-white text-xs font-semibold text-gray-700 hover:bg-gray-50">
                 <Send size={13} /> Send test
               </button>

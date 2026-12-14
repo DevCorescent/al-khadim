@@ -10,6 +10,7 @@ import { generateCvId } from '../utils/cvId';
 import { isValidYouTubeUrl } from '../utils/youtube';
 import { pagination, pickFields, scalarFields, toDate, toNumber } from '../validate';
 import { deleteUpload, withLocalCopy } from '../storage';
+import { emitAutomation } from '../automation/events';
 
 const CATEGORY_INDUSTRY_INCLUDE = {
   category: { select: { id: true, name: true, color: true } },
@@ -414,6 +415,11 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
         }),
       ] : []),
     ] as any[]);
+    if (changes.status) {
+      void emitAutomation('CANDIDATE_STATUS_CHANGED',
+        { type: 'CANDIDATE', id: params.id, email: candidate.email, name: `${candidate.firstName} ${candidate.lastName}`.trim() },
+        { status: String(changes.status.new), previousStatus: String(changes.status.old ?? ''), firstName: candidate.firstName });
+    }
     return json(candidate);
   } catch (err: any) {
     prismaError(err);

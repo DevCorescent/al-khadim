@@ -3,9 +3,27 @@ import { prisma } from '@/lib/prisma';
 import { requirePermission } from '../permissions';
 import { body, handler, json, query } from '../http';
 import { pagination, pickFields } from '../validate';
-import { RESOLVERS, resolveAudienceForSend } from '../utils/audienceQuery';
+import { RESOLVERS, resolveAudienceForSend, countAudience, previewAudience } from '../utils/audienceQuery';
+import { Prisma } from '@/generated/prisma/client';
 
-const WRITABLE_FIELDS = ['name', 'description'] as const;
+const WRITABLE_FIELDS = ['name', 'description', 'isDynamic', 'recipientType', 'filters'] as const;
+
+/**
+ * Dynamic-segment fields: a dynamic group stores recipientType + filters and is
+ * resolved at send time (members are never snapshotted). Returns the data to
+ * persist, or an error string.
+ */
+function dynamicData(fields: Record<string, any>, existing?: { isDynamic: boolean; recipientType: string | null; filters: any }) {
+  const isDynamic = fields.isDynamic !== undefined ? !!fields.isDynamic : !!existing?.isDynamic;
+  if (!isDynamic) {
+    return fields.isDynamic === false ? { data: { isDynamic: false, recipientType: null, filters: Prisma.DbNull } } : { data: {} };
+  }
+  const recipientType = fields.recipientType !== undefined ? fields.recipientType : existing?.recipientType;
+  const filters = fields.filters !== undefined ? fields.filters : existing?.filters;
+  if (!recipientType || !RESOLVERS[recipientType]) return { error: 'A dynamic group needs a valid recipientType' };
+  if (filters != null && (typeof filters !== 'object' || Array.isArray(filters))) return { error: 'filters must be an object' };
+  return { data: { isDynamic: true, recipientType, filters: filters || {} } };
+}
 
 function checkGroupFields(data: Record<string, any>) {
   if (data.name !== undefined && data.name !== null && typeof data.name !== 'string') return 'name must be a string';
@@ -23,14 +41,19 @@ export const list = handler(async (req) => {
     orderBy: { updatedAt: 'desc' },
   });
   return json(
-    groups.map((g) => ({
+    await Promise.all(groups.map(async (g) => ({
       id: g.id,
       name: g.name,
       description: g.description,
-      memberCount: g._count.members,
+      isDynamic: g.isDynamic,
+      recipientType: g.recipientType,
+      filters: g.filters,
+      memberCount: g.isDynamic && g.recipientType
+        ? await countAudience(g.recipientType, (g.filters as any) || {}).catch(() => 0)
+        : g._count.members,
       createdAt: g.createdAt,
       updatedAt: g.updatedAt,
-    }))
+    })))
   );
 });
 
@@ -43,6 +66,23 @@ export const get = handler<{ id: string }>(async (req, { params }) => {
   const q = query(req);
   const { search } = q;
   const { page, limit, skip } = pagination(q, { defaultLimit: 20 });
+
+  if (group.isDynamic && group.recipientType) {
+    // Live members of the segment (search narrows the preview only).
+    const filters: any = { ...((group.filters as any) || {}) };
+    if (search) filters.search = String(search);
+    const preview = await previewAudience(group.recipientType, filters, { page, limit });
+    return json({
+      id: group.id, name: group.name, description: group.description,
+      isDynamic: true, recipientType: group.recipientType, filters: group.filters,
+      createdAt: group.createdAt, updatedAt: group.updatedAt,
+      members: {
+        data: preview.sample.map((m) => ({ id: m.id, recipientType: group.recipientType, recipientId: m.id, name: m.name, email: m.email, addedAt: null })),
+        total: preview.total, page, limit,
+      },
+    });
+  }
+
   const where: any = { groupId: group.id };
   if (search) {
     where.OR = [
@@ -64,6 +104,7 @@ export const get = handler<{ id: string }>(async (req, { params }) => {
     id: group.id,
     name: group.name,
     description: group.description,
+    isDynamic: false,
     createdAt: group.createdAt,
     updatedAt: group.updatedAt,
     members: {
@@ -90,6 +131,8 @@ export const create = handler(async (req) => {
   if (invalid) return json({ error: invalid }, 400);
   const { name, description } = fields;
   if (!name || !name.trim()) return json({ error: 'name is required' }, 400);
+  const dyn = dynamicData(fields);
+  if (dyn.error) return json({ error: dyn.error }, 400);
 
   const existing = await prisma.emailGroup.findUnique({ where: { name: name.trim() } });
   if (existing) return json({ error: `A group named "${name.trim()}" already exists` }, 400);
@@ -100,6 +143,7 @@ export const create = handler(async (req) => {
         name: name.trim(),
         description: description || null,
         createdBy: user.id,
+        ...(dyn.data as any),
       },
     });
     return json(group, 201);
@@ -129,7 +173,9 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
     if (nameTaken) return json({ error: `A group named "${name.trim()}" already exists` }, 400);
   }
 
-  const data: any = {};
+  const dyn = dynamicData(fields, existing as any);
+  if (dyn.error) return json({ error: dyn.error }, 400);
+  const data: any = { ...(dyn.data as any) };
   if (name !== undefined) data.name = name.trim();
   if (description !== undefined) data.description = description || null;
 
@@ -158,6 +204,7 @@ export const addMembers = handler<{ id: string }>(async (req, { params }) => {
   await requirePermission(req, 'emails', 'edit');
   const existing = await prisma.emailGroup.findUnique({ where: { id: params.id } });
   if (!existing) return json({ error: 'Group not found' }, 404);
+  if (existing.isDynamic) return json({ error: 'This is a dynamic segment — edit its filters instead of adding members' }, 400);
 
   const { members, recipientType, filters } = (await body(req)) || {};
 

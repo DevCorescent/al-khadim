@@ -34,7 +34,7 @@ function Label({ field, htmlFor }: { field: Field; htmlFor?: string }) {
   );
 }
 
-const SITE_LINKS = ['/', '/services', '/careers', '/candidates', '/about', '/contact', '/enquiry', '/candidate/register', '/candidate/login', '/company/login', '/login'];
+const SITE_LINKS = ['/', '/services', '/careers', '/candidates', '/about', '/contact', '/enquiry', '/candidate/register', '/candidate/login', '/company/login', '/employee/login', '/login'];
 
 function TextInput({ field, value, onChange }: { field: Field; value: any; onChange: (v: any) => void }) {
   const id = useMemo(() => `f-${Math.random().toString(36).slice(2)}`, []);

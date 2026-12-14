@@ -7,8 +7,8 @@ import toast from 'react-hot-toast';
 import { Eye, EyeOff, Lock, Mail, ArrowRight, Shield, Users, TrendingUp } from 'lucide-react';
 
 export default function LoginPage() {
-  const [email, setEmail]       = useState('admin@alkhadim.ae');
-  const [password, setPassword] = useState('Admin@123');
+  const [email, setEmail]       = useState('');
+  const [password, setPassword] = useState('');
   const [show, setShow]         = useState(false);
   const [loading, setLoading]   = useState(false);
   const { login } = useAuth();
@@ -40,9 +40,9 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen flex">
       {/* ── Left branding panel (desktop only) ── */}
-      <div className="hidden lg:flex lg:w-1/2 relative overflow-hidden bg-[linear-gradient(135deg,#0A3D4C_0%,#061E26_100%)] flex-col justify-between p-14">
+      <div className="hidden lg:flex lg:w-1/2 relative overflow-hidden bg-[linear-gradient(135deg,#0B1B29_0%,#081520_100%)] flex-col justify-between p-14">
         <div className="absolute inset-0 pointer-events-none">
-          <div className="absolute top-0 right-0 w-[600px] h-[600px] bg-[#C6A15B]/10 rounded-full blur-[120px] -translate-y-1/2 translate-x-1/3" />
+          <div className="absolute top-0 right-0 w-[600px] h-[600px] bg-[#C3A16A]/10 rounded-full blur-[120px] -translate-y-1/2 translate-x-1/3" />
           <div className="absolute bottom-0 left-0 w-[400px] h-[400px] bg-primary-400/5 rounded-full blur-[80px] translate-y-1/3 -translate-x-1/4" />
           <div className="absolute inset-0 opacity-[0.03]"
             style={{ backgroundImage: 'linear-gradient(rgba(201,168,76,1) 1px, transparent 1px), linear-gradient(90deg, rgba(201,168,76,1) 1px, transparent 1px)', backgroundSize: '40px 40px' }} />
@@ -54,7 +54,7 @@ export default function LoginPage() {
             <img src="/brand/logo-96.png" alt="Al Khadim" className="w-12 h-12 rounded-full shrink-0 shadow-sm" />
             <div>
               <p className="font-bold text-white text-lg tracking-wide">AL KHADIM LLC</p>
-              <p className="text-[#C6A15B] text-xs tracking-widest uppercase font-semibold">Premium HR Solutions</p>
+              <p className="text-[#C3A16A] text-xs tracking-widest uppercase font-semibold">Premium HR Solutions</p>
             </div>
           </Link>
         </div>
@@ -62,10 +62,10 @@ export default function LoginPage() {
         {/* Copy */}
         <div className="relative z-10 space-y-8">
           <div>
-            <p className="text-[#C6A15B] text-xs font-bold tracking-widest uppercase mb-4">HRMS & CRM PORTAL</p>
+            <p className="text-[#C3A16A] text-xs font-bold tracking-widest uppercase mb-4">HRMS & CRM PORTAL</p>
             <h2 className="text-5xl font-bold text-white leading-tight mb-6">
               Empowering<br />
-              <span className="text-[#C6A15B]">People.</span><br />
+              <span className="text-[#C3A16A]">People.</span><br />
               Elevating<br />
               <span className="text-gray-400 font-medium">Business.</span>
             </h2>
@@ -80,7 +80,7 @@ export default function LoginPage() {
               { Icon: Shield,      value: '36+',   label: 'Clients'    },
             ].map(({ Icon, value, label }) => (
               <div key={label} className="bg-white/5 border border-white/10 rounded-xl p-4 text-center">
-                <Icon size={18} className="text-[#C6A15B] mx-auto mb-2" />
+                <Icon size={18} className="text-[#C3A16A] mx-auto mb-2" />
                 <p className="text-white font-bold text-lg">{value}</p>
                 <p className="text-gray-500 text-xs">{label}</p>
               </div>
@@ -162,11 +162,6 @@ export default function LoginPage() {
                 </button>
               </div>
             </div>
-
-            {/* Hint */}
-            <p className="text-xs text-gray-400 bg-gray-50 border border-gray-100 rounded-xl px-3 py-2.5">
-              Default credentials: <span className="font-semibold text-gray-600">admin@alkhadim.ae</span> / <span className="font-semibold text-gray-600">Admin@123</span>
-            </p>
 
             {/* Submit */}
             <button

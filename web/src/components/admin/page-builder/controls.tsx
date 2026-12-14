@@ -140,12 +140,12 @@ export function RangeIn({ value, onChange, min = 0, max = 100, step = 1, unit = 
 /* ─── Colour ────────────────────────────────────────────────────────────── */
 
 const TOKEN_SWATCHES = ['primary', 'primary-dark', 'accent', 'gold', 'ink', 'sand', 'muted', 'text', 'white'];
-const EXTRA = ['transparent', '#00732F', '#C8102E', '#000000', 'rgba(255,255,255,.75)', 'rgba(0,0,0,.5)'];
+const EXTRA = ['transparent', '#081520', '#8A6D42', '#E0CEAE', 'rgba(255,255,255,.75)', 'rgba(8,21,32,.5)'];
 
 function toHex(v: string): string {
   if (/^#[0-9a-f]{6}$/i.test(v)) return v;
   if (/^#[0-9a-f]{3}$/i.test(v)) return `#${v.slice(1).split('').map(c => c + c).join('')}`;
-  return '#0F5468';
+  return '#102638';
 }
 
 export function ColorIn({ value, onChange, placeholder = 'Theme default' }: { value?: string; onChange: (v: string) => void; placeholder?: string }) {

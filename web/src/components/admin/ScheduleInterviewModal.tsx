@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
 import Modal from './Modal';
+import { Spinner } from '@/components/ui/Loaders';
 import TemporaryPasswordPanel, { TemporaryPasswordInfo } from './TemporaryPasswordPanel';
 import { Video, MapPin, X, UserPlus, KeyRound, Lock } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
@@ -117,7 +118,7 @@ export default function ScheduleInterviewModal({ isOpen, onClose, shareId, candi
 
         <div>
           <label className="block text-xs font-semibold text-gray-700 mb-2">Mode *</label>
-          <div className="grid grid-cols-2 gap-2">
+          <div data-tour="schedule-interview-mode" className="grid grid-cols-2 gap-2">
             <button type="button" onClick={() => setMode('ONLINE')}
               className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl border text-sm font-semibold transition-colors ${
                 mode === 'ONLINE' ? 'bg-primary-50 border-primary-300 text-primary-700' : 'border-gray-200 text-gray-500 hover:border-gray-300'
@@ -206,9 +207,9 @@ export default function ScheduleInterviewModal({ isOpen, onClose, shareId, candi
           the login credentials will be emailed to the candidate only — never to the company or interviewers.
         </p>
 
-        <button onClick={() => scheduleMutation.mutate()} disabled={!canSubmit || scheduleMutation.isPending}
-          className="w-full btn-primary justify-center py-3 rounded-xl text-sm disabled:opacity-50">
-          {scheduleMutation.isPending ? 'Scheduling…' : 'Schedule Interview'}
+        <button data-tour="schedule-interview-submit" onClick={() => scheduleMutation.mutate()} disabled={!canSubmit || scheduleMutation.isPending}
+          className="w-full btn-primary justify-center py-3 rounded-xl text-sm disabled:opacity-50 inline-flex items-center gap-2">
+          {scheduleMutation.isPending && <Spinner size={14} onDark />}{scheduleMutation.isPending ? 'Scheduling…' : 'Schedule Interview'}
         </button>
       </div>
     </Modal>

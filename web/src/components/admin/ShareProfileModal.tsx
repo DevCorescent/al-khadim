@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
 import Modal from './Modal';
+import { Spinner } from '@/components/ui/Loaders';
 import { SHAREABLE_FIELD_GROUPS } from '@/lib/shareableFields';
 import { FileText, Mail, Globe, Send, AlertTriangle, Eye, EyeOff } from 'lucide-react';
 
@@ -28,13 +29,13 @@ export default function ShareProfileModal({ isOpen, onClose, candidate, initialC
   const [docIds, setDocIds] = useState<string[]>([]);
   const [showPreview, setShowPreview] = useState(false);
 
-  const { data: clients } = useQuery({
+  const { data: clients, isLoading: clientsLoading } = useQuery({
     queryKey: ['clients-picker'],
     queryFn: () => api.get('/clients', { params: { limit: 100 } }).then(r => r.data.data),
     enabled: isOpen,
   });
 
-  const { data: jobs } = useQuery({
+  const { data: jobs, isFetching: jobsLoading } = useQuery({
     queryKey: ['jobs-picker', clientId],
     queryFn: () => api.get('/jobs', { params: { clientId, limit: 100 } }).then(r => r.data.data),
     enabled: isOpen && !!clientId,
@@ -84,14 +85,14 @@ export default function ShareProfileModal({ isOpen, onClose, candidate, initialC
         {/* Client + Job */}
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1.5">Company *</label>
+            <label className="flex items-center gap-1.5 text-xs font-semibold text-gray-700 mb-1.5">Company * {clientsLoading && <Spinner size={11} />}</label>
             <select className="input text-sm" value={clientId} onChange={e => { setClientId(e.target.value); setJobId(''); }}>
               <option value="">Select company…</option>
               {(clients || []).map((c: any) => <option key={c.id} value={c.id}>{c.companyName}</option>)}
             </select>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1.5">Job order *</label>
+            <label className="flex items-center gap-1.5 text-xs font-semibold text-gray-700 mb-1.5">Job order * {jobsLoading && <Spinner size={11} />}</label>
             <select className="input text-sm" value={jobId} onChange={e => setJobId(e.target.value)} disabled={!clientId}>
               <option value="" disabled>{clientId ? 'Select a job…' : 'Select a company first'}</option>
               {(jobs || []).map((j: any) => <option key={j.id} value={j.id}>{j.title}</option>)}
@@ -107,7 +108,7 @@ export default function ShareProfileModal({ isOpen, onClose, candidate, initialC
           <label className="block text-xs font-semibold text-gray-700 mb-2">
             Fields to share <span className="text-gray-400 font-normal">— only checked fields are visible to the company</span>
           </label>
-          <div className="border border-gray-200 rounded-xl p-3 space-y-3 max-h-64 overflow-y-auto">
+          <div data-tour="share-modal-fields" className="border border-gray-200 rounded-xl p-3 space-y-3 max-h-64 overflow-y-auto">
             {SHAREABLE_FIELD_GROUPS.map(g => (
               <div key={g.group}>
                 <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1.5">{g.group}</p>
@@ -218,11 +219,12 @@ export default function ShareProfileModal({ isOpen, onClose, candidate, initialC
         </div>
 
         <button
+          data-tour="share-modal-submit"
           onClick={() => shareMutation.mutate()}
           disabled={!canSubmit || shareMutation.isPending}
-          className="w-full btn-primary justify-center py-3 rounded-xl text-sm disabled:opacity-50"
+          className="w-full btn-primary justify-center py-3 rounded-xl text-sm disabled:opacity-50 inline-flex items-center gap-2"
         >
-          {shareMutation.isPending ? 'Sharing…' : 'Share Profile'}
+          {shareMutation.isPending && <Spinner size={14} onDark />}{shareMutation.isPending ? 'Sharing…' : 'Share Profile'}
         </button>
         {!canSubmit && <p className="text-xs text-gray-400 text-center">Select a company, a job order and at least one field or document</p>}
       </div>

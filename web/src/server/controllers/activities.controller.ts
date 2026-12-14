@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { requirePermission } from '../permissions';
 import { body, handler, json, query } from '../http';
 import { pagination } from '../validate';
+import { refreshDealScoreSoon } from '../crm/scoring';
 
 /** Types a user can log; STAGE_CHANGE / SYSTEM entries are written by the server only. */
 const USER_TYPES = ['NOTE', 'CALL', 'MEETING', 'EMAIL', 'TASK'];
@@ -61,6 +62,11 @@ export const create = handler(async (req) => {
       },
       include: { createdByUser: { select: { id: true, name: true } } },
     });
+    // Logging a call/meeting/email counts as contact with the client.
+    if (['CALL', 'MEETING', 'EMAIL'].includes(activity.type)) {
+      await prisma.client.update({ where: { id: clientId }, data: { lastContactedAt: activity.createdAt } });
+    }
+    if (dealId) refreshDealScoreSoon(dealId, clientId);
     return json(activity, 201);
   } catch (err: any) {
     return json({ error: err.message }, 400);

@@ -5,6 +5,8 @@ import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import toast from 'react-hot-toast';
 import { CheckCircle } from 'lucide-react';
+import { Spinner } from '@/components/ui/Loaders';
+import { trackEvent } from '@/lib/analytics/client';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
 const services = ['Placement Services', 'Recruitment Services', 'Contractual Outsourcing', 'Management Consultancy', 'Permanent Residency', 'Other'];
@@ -22,6 +24,7 @@ export default function EnquiryPage() {
       await axios.post(`${API_URL}/api/enquiries/public`, data);
       setSubmitted(true);
       toast.success('Enquiry submitted! We will contact you shortly.');
+      trackEvent('enquiry_submitted', { service: String((data as any)?.service || '').slice(0, 60) });
     } catch (err: any) {
       toast.error(err.response?.data?.error || 'Submission failed.');
     } finally {
@@ -96,8 +99,8 @@ export default function EnquiryPage() {
                 placeholder="Describe your hiring requirements, number of positions, timeline..."
               />
             </div>
-            <button type="submit" disabled={loading} className="btn-primary w-full justify-center py-3.5 text-base">
-              {loading ? 'Submitting...' : 'Send Enquiry →'}
+            <button type="submit" disabled={loading} className="btn-primary w-full justify-center py-3.5 text-base disabled:opacity-60">
+              {loading ? <><Spinner size={16} onDark /> Submitting...</> : 'Send Enquiry →'}
             </button>
           </form>
         </div>

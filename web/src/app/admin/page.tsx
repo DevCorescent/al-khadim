@@ -1,306 +1,311 @@
 'use client';
-import { useQuery } from '@tanstack/react-query';
-import api from '@/lib/api';
-import { useSettings } from '@/lib/useSettings';
-import { useAuth } from '@/lib/auth';
-import { canViewPath } from '@/lib/permissions';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useQuery } from '@tanstack/react-query';
 import {
-  Users, Briefcase, Building2, UserCheck, AlertCircle, Clock,
-  TrendingUp, DollarSign, CheckCircle2, FileText, BarChart2,
+  DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates, useSortable,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import {
+  AlertTriangle, Briefcase, Building2, CalendarClock, Check, CircleDollarSign, ClipboardCheck,
+  EyeOff, FilePlus2, GripVertical, Handshake, LayoutGrid, ListTodo, Maximize2, Minimize2, Plus,
+  Receipt, RefreshCw, RotateCcw, Send, UserCheck, UserPlus, Users, Activity, Gauge,
 } from 'lucide-react';
+import { clsx } from 'clsx';
+import api from '@/lib/api';
+import { Skeleton } from '@/components/ui/Loaders';
+import { useAuth } from '@/lib/auth';
+import { useSettings } from '@/lib/useSettings';
+import { canViewPath } from '@/lib/permissions';
+import { QUICK_ACTIONS, canUseQuickAction } from '@/lib/quickActions';
 import {
-  BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
-  PieChart, Pie, Cell, ComposedChart, Line, Area,
-} from 'recharts';
+  ActivityWidget, AgendaWidget, AttentionWidget, CashflowWidget, KpiStrip, PipelineWidget,
+  ReceivablesWidget, RecruitmentWidget, WorkforceWidget, NAVY, GOLD, IVORY,
+  type Fmt, type Overview,
+} from '@/components/admin/dashboard/widgets';
 
-const COLORS = ['#6366f1','#1a1a2e','#10b981','#f59e0b','#ef4444','#8b5cf6','#0ea5e9','#ec4899'];
+/* ───────────────────────── widget registry ───────────────────────── */
 
-/** SHORTLISTED → Shortlisted, INTERVIEW_SCHEDULED → Interview scheduled. */
-const humanise = (s: string) =>
-  String(s).toLowerCase().replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+type Span = 4 | 6 | 8 | 12;
+type WidgetDef = {
+  id: string; title: string; icon: typeof Users;
+  sizes: Span[]; size: Span;
+  available: (d: Overview) => boolean;
+  render: (d: Overview, fmt: Fmt) => React.ReactNode;
+};
 
-interface KpiCardData {
-  label: string;
-  color: string;
-  icon: typeof Users;
-  highlight?: boolean;
-  href?: string;
+const WIDGETS: WidgetDef[] = [
+  { id: 'kpis', title: 'Key metrics', icon: Gauge, sizes: [12], size: 12, available: () => true, render: (d, f) => <KpiStrip d={d} fmt={f} /> },
+  { id: 'cashflow', title: 'Revenue & cash flow', icon: CircleDollarSign, sizes: [6, 8, 12], size: 8, available: d => !!d.finance, render: (d, f) => <CashflowWidget d={d} fmt={f} /> },
+  { id: 'attention', title: 'Needs attention', icon: AlertTriangle, sizes: [4, 6, 8, 12], size: 4, available: () => true, render: d => <AttentionWidget d={d} /> },
+  { id: 'pipeline', title: 'Sales pipeline', icon: Handshake, sizes: [4, 6, 8, 12], size: 4, available: d => !!d.crm, render: (d, f) => <PipelineWidget d={d} fmt={f} /> },
+  { id: 'recruitment', title: 'Recruitment funnel', icon: Users, sizes: [4, 6, 8, 12], size: 4, available: d => !!d.recruitment?.funnel, render: d => <RecruitmentWidget d={d} /> },
+  { id: 'workforce', title: 'Workforce today', icon: UserCheck, sizes: [4, 6, 8, 12], size: 4, available: d => d.workforce?.active != null, render: d => <WorkforceWidget d={d} /> },
+  { id: 'receivables', title: 'Receivables', icon: Receipt, sizes: [4, 6, 8, 12], size: 4, available: d => !!d.finance, render: (d, f) => <ReceivablesWidget d={d} fmt={f} /> },
+  { id: 'agenda', title: 'Agenda', icon: CalendarClock, sizes: [4, 6, 8, 12], size: 4, available: d => !!(d.tasks || d.recruitment?.upcomingInterviews), render: d => <AgendaWidget d={d} /> },
+  { id: 'activity', title: 'Recent activity', icon: Activity, sizes: [4, 6, 8, 12], size: 4, available: d => d.activity.length > 0 || true, render: (d, f) => <ActivityWidget d={d} fmt={f} /> },
+];
+const BY_ID = Object.fromEntries(WIDGETS.map(w => [w.id, w]));
+
+const SPAN_CLASS: Record<Span, string> = {
+  4: 'col-span-12 md:col-span-6 xl:col-span-4',
+  6: 'col-span-12 md:col-span-6',
+  8: 'col-span-12 xl:col-span-8',
+  12: 'col-span-12',
+};
+const SPAN_LABEL: Record<Span, string> = { 4: 'S', 6: 'M', 8: 'L', 12: 'XL' };
+
+type Layout = { order: string[]; hidden: string[]; sizes: Record<string, Span> };
+const DEFAULT_LAYOUT: Layout = { order: WIDGETS.map(w => w.id), hidden: [], sizes: {} };
+
+function useLayout(userId?: string) {
+  const key = `dash-layout-v1:${userId ?? 'anon'}`;
+  const [layout, setLayout] = useState<Layout>(DEFAULT_LAYOUT);
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) { setLayout(DEFAULT_LAYOUT); return; }
+      const saved = JSON.parse(raw) as Layout;
+      const known = saved.order.filter(id => BY_ID[id]);
+      const added = WIDGETS.map(w => w.id).filter(id => !known.includes(id));
+      setLayout({ order: [...known, ...added], hidden: (saved.hidden || []).filter(id => BY_ID[id]), sizes: saved.sizes || {} });
+    } catch { setLayout(DEFAULT_LAYOUT); }
+  }, [key]);
+  const update = useCallback((fn: (l: Layout) => Layout) => {
+    setLayout(prev => {
+      const next = fn(prev);
+      try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  }, [key]);
+  const reset = useCallback(() => { try { localStorage.removeItem(key); } catch { /* ignore */ } setLayout(DEFAULT_LAYOUT); }, [key]);
+  return { layout, update, reset };
 }
 
-/**
- * A summary tile. It links to the page the number comes from when the signed-in user is
- * allowed to open it — previously the tiles looked interactive (the first one even
- * carries a highlight ring) but did nothing when clicked.
- */
-function KpiCard({ card, user, children }: { card: KpiCardData; user: any; children: React.ReactNode }) {
-  const border = card.highlight ? 'border-primary-200 ring-1 ring-primary-200' : 'border-gray-100';
-  const body = (
-    <>
-      <div>{children}</div>
-      <div className={`${card.color} w-10 h-10 rounded-lg flex items-center justify-center shrink-0`}>
-        <card.icon size={18} className="text-white" />
-      </div>
-    </>
-  );
+/* ───────────────────────── quick actions ───────────────────────── */
 
-  if (!card.href || !canViewPath(user, card.href)) {
-    return <div className={`bg-white rounded-xl border ${border} p-5 flex items-start justify-between`}>{body}</div>;
-  }
-  return (
-    <Link href={card.href}
-      className={`bg-white rounded-xl border ${border} p-5 flex items-start justify-between transition-colors hover:border-primary-300 hover:bg-primary-50/30`}>
-      {body}
-    </Link>
-  );
+
+/* ───────────────────────── page ───────────────────────── */
+
+function greeting() {
+  const h = Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hour12: false, timeZone: 'Asia/Dubai' }).format(new Date()));
+  return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 }
 
 export default function AdminDashboard() {
-  const { data, isLoading } = useQuery({
-    queryKey: ['dashboard'],
-    queryFn: () => api.get('/dashboard/stats').then(r => r.data),
-  });
-  const { fmtCurrency, settings } = useSettings();
   const user = useAuth(s => s.user);
+  const { settings } = useSettings();
+  const { data, isLoading, isFetching, refetch, dataUpdatedAt, isError } = useQuery<Overview>({
+    queryKey: ['dashboard-overview'],
+    queryFn: () => api.get('/dashboard/overview').then(r => r.data),
+    refetchInterval: 5 * 60_000,
+  });
+  const { layout, update, reset } = useLayout(user?.id);
+  const [editing, setEditing] = useState(false);
 
-  if (isLoading) return (
-    <div className="flex items-center justify-center h-64">
-      <div className="text-center">
-        <div className="w-8 h-8 border-2 border-primary-400 border-t-transparent rounded-full animate-spin mx-auto mb-2"/>
-        <p className="text-gray-500 text-sm">Loading dashboard…</p>
+  const fmt: Fmt = useMemo(() => {
+    const cur = settings.currency || 'AED';
+    const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+    const cf = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
+    return { currency: cur, money: n => `${cur} ${nf.format(Math.round(n || 0))}`, compact: n => cf.format(n || 0) };
+  }, [settings.currency]);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+
+  const available = useMemo(() => data ? layout.order.filter(id => BY_ID[id]?.available(data)) : [], [data, layout.order]);
+  const visible = available.filter(id => !layout.hidden.includes(id));
+  const hiddenAvail = available.filter(id => layout.hidden.includes(id));
+  const actions = QUICK_ACTIONS.filter(a => a.dashboard && canUseQuickAction(user, a));
+
+  const onDragEnd = (e: DragEndEvent) => {
+    const { active, over } = e;
+    if (!over || active.id === over.id) return;
+    update(l => {
+      const from = l.order.indexOf(String(active.id)), to = l.order.indexOf(String(over.id));
+      return { ...l, order: arrayMove(l.order, from, to) };
+    });
+  };
+  const sizeOf = (id: string): Span => {
+    const s = layout.sizes[id]; const def = BY_ID[id];
+    return s && def.sizes.includes(s) ? s : def.size;
+  };
+  const cycleSize = (id: string, dir: 1 | -1) => update(l => {
+    const def = BY_ID[id]; const cur = sizeOf(id); const i = def.sizes.indexOf(cur);
+    const next = def.sizes[Math.min(def.sizes.length - 1, Math.max(0, i + dir))];
+    return { ...l, sizes: { ...l.sizes, [id]: next } };
+  });
+  const hide = (id: string) => update(l => ({ ...l, hidden: [...l.hidden, id] }));
+  const show = (id: string) => update(l => ({ ...l, hidden: l.hidden.filter(h => h !== id) }));
+
+  const attentionCount = data?.attention.reduce((s, a) => s + a.count, 0) ?? 0;
+  const today = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Dubai' }).format(new Date());
+
+  return (
+    <div className="max-w-[1600px] mx-auto space-y-5 pb-6">
+      {/* ── Header ── */}
+      <div className="flex flex-wrap items-end justify-between gap-4 pt-1">
+        <div className="min-w-0">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em]" style={{ color: '#8A6D42' }}>{today}</p>
+          <h1 className="mt-1 text-[26px] leading-tight font-bold tracking-tight" style={{ color: NAVY }}>
+            {greeting()}, {user?.name?.split(' ')[0] ?? 'there'}
+          </h1>
+          <p className="mt-1 text-[13px] text-gray-500">
+            {isLoading ? 'Loading your business overview…'
+              : attentionCount ? <>You have <Link href="#attention" onClick={e => { e.preventDefault(); document.getElementById('w-attention')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }} className="font-semibold underline decoration-[#C3A16A] underline-offset-4" style={{ color: NAVY }}>{attentionCount} {attentionCount === 1 ? 'item' : 'items'}</Link> {attentionCount === 1 ? 'that needs' : 'that need'} attention today.</>
+              : 'Everything is on track today.'}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button onClick={() => refetch()} title="Refresh" data-tour="dashboard-refresh"
+            className="h-9 px-3 rounded-xl border border-[#102638]/10 bg-white text-[12px] font-medium text-gray-500 hover:text-[#102638] inline-flex items-center gap-2 transition-colors">
+            <RefreshCw size={13} className={clsx(isFetching && 'animate-spin')} />
+            <span className="hidden sm:inline">{dataUpdatedAt ? `Updated ${new Date(dataUpdatedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}` : 'Refresh'}</span>
+          </button>
+          <button onClick={() => setEditing(e => !e)} data-tour="dashboard-customize"
+            className={clsx('h-9 px-3.5 rounded-xl text-[12.5px] font-semibold inline-flex items-center gap-2 transition-all',
+              editing ? 'text-[#102638] shadow-[0_8px_18px_-10px_rgba(195,161,106,0.9)]' : 'text-white shadow-[0_8px_18px_-10px_rgba(16,38,56,0.7)]')}
+            style={{ background: editing ? GOLD : NAVY }}>
+            {editing ? <><Check size={14} /> Done</> : <><LayoutGrid size={14} /> Customize</>}
+          </button>
+        </div>
+      </div>
+
+      {/* ── Quick actions ── */}
+      {actions.length > 0 && (
+        <div data-tour="dashboard-quick-actions" className="flex gap-2 overflow-x-auto scrollbar-none -mx-3 px-3 sm:mx-0 sm:px-0 sm:flex-wrap sm:overflow-visible">
+          {actions.map(a => (
+            <Link key={a.label} href={a.href}
+              className="group shrink-0 inline-flex items-center gap-2 h-10 pl-1.5 pr-3.5 rounded-xl bg-white border border-[#102638]/[0.07] text-[12.5px] font-semibold text-gray-600 hover:text-[#102638] hover:border-[#C3A16A]/50 hover:shadow-[0_8px_20px_-14px_rgba(16,38,56,0.45)] transition-all">
+              <span className="w-7 h-7 rounded-lg flex items-center justify-center transition-colors group-hover:bg-[#102638] group-hover:text-[#C3A16A]" style={{ background: IVORY, color: NAVY }}>
+                <a.icon size={14} />
+              </span>
+              {a.label}
+            </Link>
+          ))}
+        </div>
+      )}
+
+      {/* ── Edit bar ── */}
+      {editing && (
+        <div data-tour="dashboard-edit-bar" className="rounded-2xl border border-dashed border-[#C3A16A]/60 px-4 py-3 flex flex-wrap items-center gap-3" style={{ background: IVORY }}>
+          <GripVertical size={16} style={{ color: '#8A6D42' }} />
+          <p className="text-[12.5px] text-gray-600 flex-1 min-w-[200px]">
+            <span className="font-semibold" style={{ color: NAVY }}>Customize your dashboard.</span> Drag cards by the handle to rearrange, resize them, or hide what you don’t need. Changes are saved for your account on this browser.
+          </p>
+          {hiddenAvail.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-gray-400 mr-1">Add back:</span>
+              {hiddenAvail.map(id => {
+                const W = BY_ID[id];
+                return (
+                  <button key={id} onClick={() => show(id)}
+                    className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-white border border-[#102638]/10 text-[11.5px] font-medium text-gray-600 hover:text-[#102638] hover:border-[#C3A16A]">
+                    <Plus size={12} />{W.title}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <button onClick={reset} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] font-medium text-gray-500 hover:text-[#102638] hover:bg-white">
+            <RotateCcw size={13} /> Reset layout
+          </button>
+        </div>
+      )}
+
+      {/* ── Widgets ── */}
+      {isLoading ? <DashboardSkeleton /> : isError || !data ? (
+        <div className="rounded-2xl bg-white border border-[#102638]/[0.06] p-10 text-center">
+          <p className="text-[13px] text-gray-500 mb-3">The dashboard could not be loaded.</p>
+          <button onClick={() => refetch()} className="text-[12.5px] font-semibold underline" style={{ color: NAVY }}>Try again</button>
+        </div>
+      ) : (
+        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+          <SortableContext items={visible} strategy={rectSortingStrategy}>
+            <div data-tour="dashboard-widgets" className="grid grid-cols-12 gap-4">
+              {visible.map(id => (
+                <SortableWidget key={id} id={id} span={sizeOf(id)} editing={editing}
+                  onHide={() => hide(id)} onGrow={() => cycleSize(id, 1)} onShrink={() => cycleSize(id, -1)}>
+                  {BY_ID[id].render(data, fmt)}
+                </SortableWidget>
+              ))}
+            </div>
+          </SortableContext>
+          {visible.length === 0 && (
+            <div className="rounded-2xl border border-dashed border-[#102638]/15 p-10 text-center text-[13px] text-gray-500">
+              All widgets are hidden. Use <span className="font-semibold">Customize → Add back</span> or reset the layout.
+            </div>
+          )}
+        </DndContext>
+      )}
+    </div>
+  );
+}
+
+function SortableWidget({ id, span, editing, children, onHide, onGrow, onShrink }: {
+  id: string; span: Span; editing: boolean; children: React.ReactNode; onHide: () => void; onGrow: () => void; onShrink: () => void;
+}) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id, disabled: !editing });
+  const def = BY_ID[id];
+  const canGrow = def.sizes.indexOf(span) < def.sizes.length - 1;
+  const canShrink = def.sizes.indexOf(span) > 0;
+  return (
+    <div id={`w-${id}`} ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={clsx(SPAN_CLASS[span], 'relative min-w-0', isDragging && 'z-30', editing && 'rounded-2xl')}>
+      {editing && (
+        <div className="absolute -top-3 left-3 right-3 z-20 flex items-center justify-between pointer-events-none">
+          <button ref={setActivatorNodeRef} {...attributes} {...listeners}
+            className="pointer-events-auto inline-flex items-center gap-1.5 h-7 pl-1.5 pr-2.5 rounded-lg text-[11.5px] font-semibold shadow-md cursor-grab active:cursor-grabbing touch-none"
+            style={{ background: NAVY, color: '#fff' }} aria-label={`Move ${def.title}`}>
+            <GripVertical size={14} style={{ color: GOLD }} />{def.title}
+          </button>
+          <div className="pointer-events-auto inline-flex items-center gap-0.5 h-7 px-1 rounded-lg bg-white shadow-md ring-1 ring-[#102638]/10">
+            {def.sizes.length > 1 && (
+              <>
+                <IconBtn onClick={onShrink} disabled={!canShrink} label="Make smaller"><Minimize2 size={12} /></IconBtn>
+                <span className="text-[10.5px] font-bold w-5 text-center" style={{ color: NAVY }}>{SPAN_LABEL[span]}</span>
+                <IconBtn onClick={onGrow} disabled={!canGrow} label="Make larger"><Maximize2 size={12} /></IconBtn>
+                <span className="w-px h-4 bg-gray-200 mx-0.5" />
+              </>
+            )}
+            <IconBtn onClick={onHide} label="Hide widget"><EyeOff size={12} /></IconBtn>
+          </div>
+        </div>
+      )}
+      <div className={clsx('h-full transition-[box-shadow,transform,opacity] duration-200',
+        editing && 'outline outline-2 outline-dashed outline-[#C3A16A]/60 outline-offset-4 rounded-2xl [&_a]:pointer-events-none select-none',
+        isDragging && 'opacity-90 scale-[1.01] shadow-[0_30px_60px_-20px_rgba(16,38,56,0.45)]')}>
+        {children}
       </div>
     </div>
   );
+}
 
-  const kpis   = data?.kpis   || {};
-  const charts = data?.charts  || {};
-  const recent = data?.recentActivity || {};
-
-  // "+6 this month" next to a total of 6 read like a growth delta on the total, so the
-  // subtitle now says plainly how many were added.
-  const addedThisMonth = kpis.newCandidatesThisMonth || 0;
-
-  const operationalKpis = [
-    { label:'Total Candidates',   value: kpis.totalCandidates,         icon: Users,       color:'bg-blue-500',    href:'/admin/candidates',
-      change: addedThisMonth ? `${addedThisMonth} added this month` : 'None added this month' },
-    { label:'Active Clients',     value: kpis.totalClients,            icon: Building2,   color:'bg-primary-400', change:'Total clients',        href:'/admin/crm' },
-    { label:'Open Jobs',          value: kpis.openJobs,                icon: Briefcase,   color:'bg-green-500',   change:`${kpis.totalJobs||0} total jobs`, href:'/admin/jobs' },
-    { label:'Active Employees',   value: kpis.activeEmployees,         icon: UserCheck,   color:'bg-purple-500',  change:`${kpis.totalEmployees||0} total`, href:'/admin/employees' },
-    { label:'Pending Follow-Ups', value: kpis.pendingFollowUps,        icon: Clock,       color:'bg-orange-500',  change:'Requires attention',   href:'/admin/crm/follow-ups' },
-    { label:'Pending Leaves',     value: kpis.pendingLeaves,           icon: AlertCircle, color:'bg-red-500',     change:'Awaiting approval',    href:'/admin/leave' },
-    { label:'Expiring Docs',      value: kpis.expiringDocs,            icon: AlertCircle, color:'bg-yellow-500',  change:'Within 30 days',       href:'/admin/documents' },
-    { label:'New This Month',     value: kpis.newCandidatesThisMonth,  icon: TrendingUp,  color:'bg-teal-500',    change:'Candidates',           href:'/admin/candidates' },
-  ];
-
-  const revenueKpis = [
-    {
-      label: `Revenue (${new Date().getFullYear()})`,
-      value: fmtCurrency(kpis.totalRevenue || 0),
-      icon: BarChart2,
-      color: 'bg-indigo-500',
-      change: `${settings.currency} YTD invoiced`,
-      highlight: true,
-      href: '/admin/crm/invoices',
-    },
-    {
-      label: 'Paid Revenue',
-      value: fmtCurrency(kpis.paidRevenue || 0),
-      icon: CheckCircle2,
-      color: 'bg-emerald-500',
-      change: 'Collected this year',
-      href: '/admin/crm/invoices',
-    },
-    {
-      label: 'Pending Collection',
-      value: fmtCurrency(kpis.pendingRevenue || 0),
-      icon: DollarSign,
-      color: 'bg-amber-500',
-      change: 'Sent / awaiting payment',
-      href: '/admin/crm/invoices',
-    },
-    {
-      label: 'Overdue Invoices',
-      value: kpis.overdueInvoices || 0,
-      icon: FileText,
-      color: 'bg-red-500',
-      // Non-breaking hyphen: the card is narrow enough that a normal hyphen let the
-      // browser split the word into "follow-" / "up".
-      change: 'Require immediate follow‑up',
-      href: '/admin/crm/invoices',
-    },
-  ];
-
-  const candidateStatusData = (charts.candidatesByStatus || []).map((s: any) => ({
-    name: s.status,
-    value: s._count.status,
-  }));
-
-  const monthlyRevenue = (charts.monthlyRevenue || []).filter((m: any) => m.invoiced > 0 || m.paid > 0);
-
-  const collectionRate = kpis.totalRevenue > 0
-    ? Math.round((kpis.paidRevenue / kpis.totalRevenue) * 100)
-    : 0;
-
+function IconBtn({ onClick, disabled, label, children }: { onClick: () => void; disabled?: boolean; label: string; children: React.ReactNode }) {
   return (
-    <div className="space-y-6">
-      {/* ── Revenue KPIs ── */}
-      <div>
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-sm font-bold text-gray-500 uppercase tracking-wide">Financial Overview · {new Date().getFullYear()}</h2>
-          <Link href="/admin/crm/invoices" className="text-xs font-bold text-primary-500 hover:underline">
-            View Invoices →
-          </Link>
-        </div>
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          {revenueKpis.map(card => (
-            <KpiCard key={card.label} card={card} user={user}>
-              <p className="text-xs font-medium text-gray-500 mb-1">{card.label}</p>
-              <p className={`text-xl font-black ${card.highlight ? 'text-primary-600' : 'text-gray-900'}`}>{card.value ?? '—'}</p>
-              <p className="text-xs text-gray-400 mt-1">{card.change}</p>
-            </KpiCard>
-          ))}
-        </div>
+    <button onClick={onClick} disabled={disabled} title={label} aria-label={label}
+      className="w-6 h-6 rounded-md flex items-center justify-center text-gray-500 hover:text-[#102638] hover:bg-[#F7F5F0] disabled:opacity-30 disabled:pointer-events-none">
+      {children}
+    </button>
+  );
+}
 
-        {/* Collection rate progress */}
-        {kpis.totalRevenue > 0 && (
-          <div className="mt-3 bg-white rounded-xl border border-gray-100 px-5 py-3 flex items-center gap-4">
-            <span className="text-xs font-bold text-gray-500 whitespace-nowrap">Collection Rate</span>
-            <div className="flex-1 h-2 bg-gray-100 rounded-full overflow-hidden">
-              <div className="h-full bg-emerald-500 rounded-full transition-all" style={{width:`${collectionRate}%`}}/>
-            </div>
-            <span className="text-sm font-black text-emerald-600 whitespace-nowrap">{collectionRate}%</span>
-            <span className="text-xs text-gray-400 whitespace-nowrap">of {fmtCurrency(kpis.totalRevenue)} collected</span>
-          </div>
-        )}
+function DashboardSkeleton() {
+  const block = 'rounded-2xl border border-[#102638]/[0.05]';
+  return (
+    <div data-tour="dashboard-widgets" role="status" aria-label="Loading dashboard" className="grid grid-cols-12 gap-4">
+      <div className="col-span-12 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+        {Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className={clsx(block, 'h-[112px]')} />)}
       </div>
-
-      {/* ── Operational KPIs ── */}
-      <div>
-        <h2 className="text-sm font-bold text-gray-500 uppercase tracking-wide mb-3">Operations Overview</h2>
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          {operationalKpis.map(card => (
-            <KpiCard key={card.label} card={card} user={user}>
-              <p className="text-xs font-medium text-gray-500 mb-1">{card.label}</p>
-              <p className="text-3xl font-bold text-gray-900">{card.value ?? '—'}</p>
-              <p className="text-xs text-gray-400 mt-1">{card.change}</p>
-            </KpiCard>
-          ))}
-        </div>
-      </div>
-
-      {/* ── Charts ── */}
-      <div className="grid lg:grid-cols-2 gap-6">
-        {/* Monthly Revenue Chart */}
-        <div className="bg-white rounded-xl border border-gray-100 p-6">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="font-semibold text-gray-900">Monthly Revenue</h3>
-            <span className="text-xs text-gray-400 font-mono">{settings.currency}</span>
-          </div>
-          {monthlyRevenue.length > 0 ? (
-            <ResponsiveContainer width="100%" height={220}>
-              <ComposedChart data={charts.monthlyRevenue || []} margin={{top:4,right:4,bottom:0,left:0}}>
-                <XAxis dataKey="month" tick={{fontSize:10,fill:'#9ca3af'}} axisLine={false} tickLine={false}/>
-                <YAxis tick={{fontSize:10,fill:'#9ca3af'}} axisLine={false} tickLine={false}
-                  tickFormatter={v => v >= 1000 ? `${(v/1000).toFixed(0)}k` : v}/>
-                <Tooltip formatter={(v: number) => fmtCurrency(v)} contentStyle={{fontSize:11,borderRadius:8}}/>
-                <Bar dataKey="invoiced" fill="#6366f120" name="Invoiced" radius={[4,4,0,0]}/>
-                <Bar dataKey="paid" fill="#6366f1" name="Paid" radius={[4,4,0,0]}/>
-                <Line type="linear" dataKey="paid" stroke="#10b981" strokeWidth={2} dot={{ r: 2.5, fill: "#10b981" }} name="Paid trend"/>
-              </ComposedChart>
-            </ResponsiveContainer>
-          ) : (
-            <div className="h-48 flex items-center justify-center">
-              <div className="text-center">
-                <BarChart2 size={32} className="text-gray-200 mx-auto mb-2"/>
-                <p className="text-gray-400 text-sm">No invoice data yet</p>
-                <Link href="/admin/crm/invoices/new" className="text-xs text-primary-500 font-bold hover:underline mt-1 inline-block">
-                  Create your first invoice →
-                </Link>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Candidate Status Pie */}
-        <div className="bg-white rounded-xl border border-gray-100 p-6">
-          <h3 className="font-semibold text-gray-900 mb-4">Candidates by Status</h3>
-          {candidateStatusData.length > 0 ? (
-            <ResponsiveContainer width="100%" height={220}>
-              <PieChart>
-                <Pie data={candidateStatusData} cx="50%" cy="50%" innerRadius={60} outerRadius={90} paddingAngle={4} dataKey="value">
-                  {candidateStatusData.map((_: any, index: number) => (
-                    <Cell key={index} fill={COLORS[index % COLORS.length]}/>
-                  ))}
-                </Pie>
-                {/* Pinned above the donut rather than following the cursor, which put the
-                    box on top of the segment being pointed at. */}
-                <Tooltip
-                  position={{ x: 0, y: 0 }}
-                  offset={0}
-                  cursor={false}
-                  formatter={(value: number, name: string) => [value, humanise(name)]}
-                  contentStyle={{ fontSize: 11, borderRadius: 8, border: '1px solid #e5e7eb', boxShadow: '0 4px 12px rgba(0,0,0,0.08)' }}
-                />
-              </PieChart>
-            </ResponsiveContainer>
-          ) : (
-            <div className="h-48 flex items-center justify-center text-gray-400 text-sm">No data yet</div>
-          )}
-        </div>
-      </div>
-
-      {/* ── Recent Activity ── */}
-      <div className="grid lg:grid-cols-2 gap-6">
-        <div className="bg-white rounded-xl border border-gray-100 p-6">
-          <h3 className="font-semibold text-gray-900 mb-4">Recent Candidates</h3>
-          <div className="space-y-3">
-            {(recent.recentCandidates || []).map((c: any) => (
-              <div key={c.id} className="flex items-center justify-between py-2 border-b border-gray-50 last:border-0">
-                <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 bg-primary-100 rounded-full flex items-center justify-center text-primary-500 font-bold text-xs">
-                    {c.firstName[0]}
-                  </div>
-                  <div>
-                    <p className="text-sm font-medium text-gray-900">{c.firstName} {c.lastName}</p>
-                    <p className="text-xs text-gray-400">{new Date(c.createdAt).toLocaleDateString()}</p>
-                  </div>
-                </div>
-                <span className={`badge text-xs ${
-                  c.status === 'NEW' ? 'bg-blue-100 text-blue-700' :
-                  c.status === 'SHORTLISTED' ? 'bg-green-100 text-green-700' :
-                  'bg-gray-100 text-gray-600'
-                }`}>{c.status}</span>
-              </div>
-            ))}
-            {!recent.recentCandidates?.length && (
-              <p className="text-sm text-gray-400 text-center py-4">No candidates yet</p>
-            )}
-          </div>
-        </div>
-
-        <div className="bg-white rounded-xl border border-gray-100 p-6">
-          <h3 className="font-semibold text-gray-900 mb-4">Recent Clients</h3>
-          <div className="space-y-3">
-            {(recent.recentClients || []).map((c: any) => (
-              <div key={c.id} className="flex items-center justify-between py-2 border-b border-gray-50 last:border-0">
-                <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 bg-gray-100 rounded-full flex items-center justify-center text-gray-500 font-bold text-xs">
-                    {c.companyName[0]}
-                  </div>
-                  <div>
-                    <p className="text-sm font-medium text-gray-900">{c.companyName}</p>
-                    <p className="text-xs text-gray-400">{c.contactPerson} · {new Date(c.createdAt).toLocaleDateString()}</p>
-                  </div>
-                </div>
-                <Link href={`/admin/crm/clients/${c.id}`} className="text-xs text-primary-500 hover:underline font-bold">View</Link>
-              </div>
-            ))}
-            {!recent.recentClients?.length && (
-              <p className="text-sm text-gray-400 text-center py-4">No clients yet</p>
-            )}
-          </div>
-        </div>
-      </div>
+      <Skeleton className={clsx(block, 'col-span-12 xl:col-span-8 h-[340px]')} />
+      <Skeleton className={clsx(block, 'col-span-12 xl:col-span-4 h-[340px]')} />
+      {Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className={clsx(block, 'col-span-12 md:col-span-6 xl:col-span-4 h-[300px]')} />)}
     </div>
   );
 }

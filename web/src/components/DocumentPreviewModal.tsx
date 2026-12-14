@@ -6,8 +6,9 @@
  * The caller creates the object URL and is responsible for revoking it, since
  * it usually also caches the fetch.
  */
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Download, FileText, X } from 'lucide-react';
+import { InlineLoader } from '@/components/ui/Loaders';
 
 interface Props {
   title: string;
@@ -42,6 +43,9 @@ export default function DocumentPreviewModal({
   }, [onClose]);
 
   const isImage = !!mimeType?.startsWith('image/');
+  // The blob is fetched, but the browser's PDF viewer / image decode still takes a moment.
+  const [rendered, setRendered] = useState(false);
+  useEffect(() => { setRendered(false); }, [url]);
 
   return (
     <div
@@ -77,10 +81,7 @@ export default function DocumentPreviewModal({
 
         <div className="flex-1 min-h-0 bg-gray-100">
           {loading && (
-            <div className="h-full flex flex-col items-center justify-center gap-3 text-gray-400">
-              <div className="w-6 h-6 border-2 border-primary-400 border-t-transparent rounded-full animate-spin" />
-              <p className="text-xs font-medium">Loading document…</p>
-            </div>
+            <InlineLoader label="Loading document…" className="h-full py-0" />
           )}
 
           {!loading && !url && (
@@ -90,14 +91,18 @@ export default function DocumentPreviewModal({
           )}
 
           {!loading && url && (
-            isImage ? (
-              <div className="h-full overflow-auto flex items-center justify-center p-4">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={url} alt={title} className="max-w-full max-h-full object-contain" />
-              </div>
-            ) : (
-              <iframe src={url} title={title} className="w-full h-full border-0" />
-            )
+            <div className="relative h-full">
+              {!rendered && <InlineLoader label="Opening document…" className="absolute inset-0 py-0 bg-gray-100 z-10" />}
+              {isImage ? (
+                <div className="h-full overflow-auto flex items-center justify-center p-4">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={url} alt={title} className="max-w-full max-h-full object-contain"
+                    onLoad={() => setRendered(true)} onError={() => setRendered(true)} />
+                </div>
+              ) : (
+                <iframe src={url} title={title} className="w-full h-full border-0" onLoad={() => setRendered(true)} />
+              )}
+            </div>
           )}
         </div>
       </div>

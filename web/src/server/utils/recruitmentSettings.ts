@@ -12,20 +12,21 @@ export interface RecruitmentSettings {
 export const RECRUITMENT_DEFAULTS: RecruitmentSettings = { lockShortlisted: true };
 
 const CACHE_MS = 30_000;
-let _cache: RecruitmentSettings | undefined;
-let _cachedAt = 0;
+// On globalThis so invalidateRecruitmentSettings() (settings save) reaches every route bundle.
+const gRec = globalThis as unknown as { __akRecruitment?: { cache: RecruitmentSettings | undefined; at: number } };
+const R = gRec.__akRecruitment ?? (gRec.__akRecruitment = { cache: undefined, at: 0 });
 
 export async function getRecruitmentSettings(): Promise<RecruitmentSettings> {
-  if (_cache && Date.now() - _cachedAt < CACHE_MS) return _cache;
+  if (R.cache && Date.now() - R.at < CACHE_MS) return R.cache;
   const row = await prisma.siteConfig.findUnique({ where: { key: 'recruitment' } });
-  _cache = { ...RECRUITMENT_DEFAULTS, ...((row?.value as any) || {}) };
-  _cachedAt = Date.now();
-  return _cache!;
+  R.cache = { ...RECRUITMENT_DEFAULTS, ...((row?.value as any) || {}) };
+  R.at = Date.now();
+  return R.cache!;
 }
 
 export function invalidateRecruitmentSettings() {
-  _cache = undefined;
-  _cachedAt = 0;
+  R.cache = undefined;
+  R.at = 0;
 }
 
 /** Whether the company may still request an interview for a share in this status. */

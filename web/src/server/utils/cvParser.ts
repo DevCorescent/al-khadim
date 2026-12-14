@@ -17,6 +17,7 @@ import fs from 'fs';
 import path from 'path';
 import { execFile, execFileSync } from 'child_process';
 import { promisify } from 'util';
+import { debugLog } from './log';
 
 const execFileAsync = promisify(execFile);
 
@@ -77,7 +78,7 @@ async function extractTextFromPDF(filePath: string): Promise<string | null> {
         maxBuffer: 10 * 1024 * 1024,
       });
       if (stdout && stdout.replace(/\s/g, '').length > 20) {
-        console.log('[cvParser] pdftotext extracted', stdout.length, 'chars');
+        debugLog('[cvParser] pdftotext extracted', stdout.length, 'chars');
         return stdout;
       }
     } catch (e: any) {
@@ -90,7 +91,7 @@ async function extractTextFromPDF(filePath: string): Promise<string | null> {
     const buffer = fs.readFileSync(filePath);
     const data = await pdfParse(buffer);
     if (data.text && data.text.replace(/\s/g, '').length > 20) {
-      console.log('[cvParser] pdf-parse extracted', data.text.length, 'chars');
+      debugLog('[cvParser] pdf-parse extracted', data.text.length, 'chars');
       return data.text;
     }
   } catch (e: any) {
@@ -114,7 +115,7 @@ export async function extractText(filePath: string): Promise<string | null> {
     try {
       const result = await mammoth.extractRawText({ buffer });
       if (result.value && result.value.replace(/\s/g, '').length > 20) {
-        console.log('[cvParser] mammoth extracted', result.value.length, 'chars');
+        debugLog('[cvParser] mammoth extracted', result.value.length, 'chars');
         return result.value;
       }
     } catch (e: any) {
@@ -674,8 +675,8 @@ export function parseCvFromText(raw: string | null): ParsedCV {
   const sections = splitSections(text);
 
   // Log section detection for debugging
-  console.log('[cvParser] Sections found:', Object.keys(sections));
-  console.log('[cvParser] Text length:', text.length);
+  debugLog('[cvParser] Sections found:', Object.keys(sections));
+  debugLog('[cvParser] Text length:', text.length);
 
   const name     = extractName(text, lines);
   const nameParts = name ? name.trim().split(/\s+/) : [];
@@ -708,7 +709,7 @@ export function parseCvFromText(raw: string | null): ParsedCV {
     },
   };
 
-  console.log('[cvParser] Result:', {
+  debugLog('[cvParser] Result:', {
     name: `${parsed.firstName} ${parsed.lastName}`,
     email: parsed.email,
     phone: parsed.phone,

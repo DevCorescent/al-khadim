@@ -94,7 +94,11 @@ describe('ai', () => {
   });
 
   describe('not configured (no API key)', () => {
-    test('staff chat validates the message, then fails closed with 503', async () => {
+    // These assume no key is configured; with a real key saved they would call the provider.
+    const realKeySaved = () => !!(aiBefore && (aiBefore.value as any)?.apiKey && (aiBefore.value as any)?.enabled !== false);
+
+    test('staff chat validates the message, then fails closed with 503', async (t) => {
+      if (realKeySaved()) return t.skip('a real AI key is saved in this database');
       expectStatus(await api('POST', '/ai-assistant/chat', {}, { token: recruiter.token }), 400);
       expectStatus(await api('POST', '/ai-assistant/chat', { message: 42 }, { token: recruiter.token }), 400);
       const res = await api('POST', '/ai-assistant/chat', { message: 'How many candidates?' }, { token: recruiter.token });
@@ -103,7 +107,8 @@ describe('ai', () => {
       assert.equal(await prisma.chatConversation.count({ where: { userId: recruiter.user.id } }), 0);
     });
 
-    test('public chat validates input, then reports unavailable with 503', async () => {
+    test('public chat validates input, then reports unavailable with 503', async (t) => {
+      if (realKeySaved()) return t.skip('a real AI key is saved in this database');
       expectStatus(await api('POST', '/ai-public/chat', { message: 'hi' }), 400);
       expectStatus(await api('POST', '/ai-public/chat', { sessionId }), 400);
       expectStatus(await api('POST', '/ai-public/chat', { sessionId: { a: 1 }, message: 'hi' }), 400);

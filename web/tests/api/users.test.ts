@@ -5,6 +5,8 @@ import { staffUser } from './_rbac';
 import { cleanupTagged, db } from './_authDb';
 
 const PASSWORD = 'Test@12345';
+// Custom roles must exist before they can be assigned to a user.
+const CUSTOM_ROLE = `Custom QA ${TAG}`;
 
 async function login(email: string, password = PASSWORD) {
   const res = await api('POST', '/auth/login', { email, password });
@@ -18,6 +20,7 @@ describe('users', () => {
   let manager: Awaited<ReturnType<typeof staffWithRole>>;
   let adminRole: Awaited<ReturnType<typeof staffWithRole>>;
   let userId: string;
+  let customRoleId: string;
   const userEmail = testEmail('user');
 
   before(async () => {
@@ -25,11 +28,15 @@ describe('users', () => {
     manager = await staffWithRole('MANAGER');
     adminRole = await staffWithRole('ADMIN');
     cleanups.push(manager.cleanup, adminRole.cleanup);
+    const role = await api('POST', '/roles', { name: CUSTOM_ROLE, permissions: { candidates: ['view'] } }, { token: admin });
+    expectStatus(role, 201);
+    customRoleId = role.data.id;
   });
 
   after(async () => {
     for (const c of cleanups) await c().catch(() => {});
     await cleanupTagged();
+    if (customRoleId) await api('DELETE', `/roles/${customRoleId}`, undefined, { token: admin }).catch(() => {});
     await db.$disconnect();
   });
 
@@ -60,12 +67,12 @@ describe('users', () => {
   test('POST /users creates a user (no password hash in the response); duplicate email is 409', async () => {
     const res = await api('POST', '/users', {
       name: 'User Tester', email: userEmail, password: PASSWORD, role: 'RECRUITER',
-      department: 'QA', customRole: 'Custom QA', permissions: { candidates: ['view'] },
+      department: 'QA', customRole: CUSTOM_ROLE, permissions: { candidates: ['view'] },
     }, { token: admin });
     expectStatus(res, 201);
     userId = res.data.id;
     assert.equal(res.data.password, undefined);
-    assert.equal(res.data.customRole, 'Custom QA');
+    assert.equal(res.data.customRole, CUSTOM_ROLE);
     assert.deepEqual(res.data.permissions, { candidates: ['view'] });
     expectStatus(await api('POST', '/users', { name: 'Dup', email: userEmail, password: PASSWORD, role: 'VIEWER' }, { token: admin }), 409);
   });
@@ -76,10 +83,15 @@ describe('users', () => {
   });
 
   test('GET /users lists and filters; GET /users/:id returns one or 404', async () => {
+    // ?role= lists built-in-role users only; users with a custom role are found with ?customRole=.
     const list = await api('GET', `/users?search=${TAG}&role=RECRUITER`, undefined, { token: admin });
     expectStatus(list, 200);
-    assert.ok(list.data.some((u: any) => u.id === userId));
-    assert.ok(list.data.every((u: any) => u.role === 'RECRUITER' && u.password === undefined));
+    assert.ok(!list.data.some((u: any) => u.id === userId));
+    assert.ok(list.data.every((u: any) => u.role === 'RECRUITER' && !u.customRole && u.password === undefined));
+    const byCustom = await api('GET', `/users?search=${TAG}&customRole=${encodeURIComponent(CUSTOM_ROLE)}`, undefined, { token: admin });
+    expectStatus(byCustom, 200);
+    assert.deepEqual(byCustom.data.map((u: any) => u.id), [userId]);
+    assert.equal(byCustom.data[0].password, undefined);
     expectStatus(await api('GET', '/users?role=NOT_A_ROLE', undefined, { token: admin }), 400);
     const inactive = await api('GET', `/users?search=${TAG}&isActive=false`, undefined, { token: admin });
     expectStatus(inactive, 200);
@@ -95,7 +107,7 @@ describe('users', () => {
     const res = await api('PUT', `/users/${userId}`, { name: 'Renamed Tester' }, { token: admin });
     expectStatus(res, 200);
     assert.equal(res.data.name, 'Renamed Tester');
-    assert.equal(res.data.customRole, 'Custom QA');
+    assert.equal(res.data.customRole, CUSTOM_ROLE);
     assert.deepEqual(res.data.permissions, { candidates: ['view'] });
     assert.equal(res.data.department, 'QA');
     assert.equal(res.data.role, 'RECRUITER');

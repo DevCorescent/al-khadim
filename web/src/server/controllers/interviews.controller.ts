@@ -4,6 +4,7 @@ import { InterviewMode } from '@/generated/prisma/client';
 import { requirePermission } from '../permissions';
 import { body, handler, HttpError, json, query } from '../http';
 import { pagination, pickFields, toDate, toNumber } from '../validate';
+import { emitAutomation } from '../automation/events';
 
 /** Columns staff may set; the profile-share link is only set by the schedule-interview flow. */
 const INTERVIEW_FIELDS = [
@@ -88,6 +89,10 @@ export const create = handler(async (req) => {
         job: { include: { client: true } },
       },
     });
+    void emitAutomation('INTERVIEW_SCHEDULED', {
+      type: 'INTERVIEW', id: interview.id,
+      email: interview.candidate?.email, name: `${interview.candidate?.firstName || ''} ${interview.candidate?.lastName || ''}`.trim(),
+    }, { firstName: interview.candidate?.firstName, jobTitle: interview.job?.title }, { dedupeKey: interview.scheduledAt.toISOString() });
     return json(interview, 201);
   } catch (err: any) {
     prismaError(err);

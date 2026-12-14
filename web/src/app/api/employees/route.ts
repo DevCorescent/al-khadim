@@ -1,6 +1,6 @@
-import * as employees from '@/server/controllers/employees.controller';
+import * as c from '@/server/controllers/employees.controller';
 
 export const dynamic = 'force-dynamic';
 
-export const GET = employees.list;
-export const POST = employees.create;
+export const GET = c.list;
+export const POST = c.create;

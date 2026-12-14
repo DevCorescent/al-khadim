@@ -1,6 +1,7 @@
 'use client';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, createContext, useContext } from 'react';
 import api from '@/lib/api';
+import { Skeleton, StatSkeleton, Spinner, LoadingOverlay } from '@/components/ui/Loaders';
 import {
   BarChart, Bar, LineChart, Line, AreaChart, Area,
   PieChart, Pie, Cell, RadarChart, Radar, PolarGrid, PolarAngleAxis,
@@ -15,8 +16,8 @@ import {
   GitMerge, Loader2, Landmark,
 } from 'lucide-react';
 
-const COLORS = ['#6366f1','#10b981','#f59e0b','#ef4444','#3b82f6','#a855f7','#ec4899','#14b8a6','#f97316','#84cc16'];
-const RC = { INDIGO:'#6366f1', GREEN:'#10b981', AMBER:'#f59e0b', RED:'#ef4444', BLUE:'#3b82f6', PURPLE:'#a855f7' };
+const COLORS = ['#102638','#C3A16A','#5F7891','#8A6D42','#9AACBE','#E0CEAE','#2F4B66','#D2B88C','#C5D0DB','#AA8A56'];
+const RC = { INDIGO:'#102638', GREEN:'#1F8A57', AMBER:'#C3A16A', RED:'#D23A4C', BLUE:'#5F7891', PURPLE:'#8A6D42' };
 
 const SECTIONS = [
   { id: 'overview',          label: 'Overview',             icon: BarChart3 },
@@ -30,7 +31,7 @@ const SECTIONS = [
 ];
 
 /* ── helpers ── */
-function KpiCard({ label, value, icon: Icon, color = '#6366f1', trend }: any) {
+function KpiCard({ label, value, icon: Icon, color = '#102638', trend }: any) {
   return (
     <div className="bg-white rounded-2xl border border-gray-100 p-5 shadow-sm hover:shadow-md transition-shadow">
       <div className="flex items-start justify-between mb-3">
@@ -89,11 +90,23 @@ const CT = ({ active, payload, label }: any) => {
 
 function Loader() {
   return (
-    <div className="flex items-center justify-center h-64">
-      <div className="w-8 h-8 border-2 border-primary-200 border-t-primary-500 rounded-full animate-spin" />
+    <div role="status" aria-label="Loading report" className="space-y-6">
+      <div className="space-y-2">
+        <Skeleton className="h-4 w-48 max-w-[60%]" />
+        <Skeleton className="h-3 w-72 max-w-[80%]" />
+      </div>
+      <StatSkeleton count={5} className="sm:grid-cols-3 lg:grid-cols-5" />
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <Skeleton className="h-72 rounded-2xl" />
+        <Skeleton className="h-72 rounded-2xl" />
+      </div>
+      <Skeleton className="h-56 rounded-2xl" />
     </div>
   );
 }
+
+/** Lets a report tab tell the page it is refetching (year/month change) so the page can dim it. */
+const ReportRefreshCtx = createContext<(v: boolean) => void>(() => {});
 
 function Empty({ label = 'No data yet' }: { label?: string }) {
   return (
@@ -107,16 +120,22 @@ function Empty({ label = 'No data yet' }: { label?: string }) {
 function useReport(path: string, params: Record<string, string>) {
   const [data, setData]   = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
+  const setRefreshing = useContext(ReportRefreshCtx);
+  const hasData = useRef(false);
 
   const key = path + JSON.stringify(params);
 
   useEffect(() => {
-    setData(null);
+    // Keep the previous figures on screen (dimmed by the page) while new params load.
+    let cancelled = false;
     setError(null);
+    if (hasData.current) setRefreshing(true);
     const query = new URLSearchParams(params).toString();
     api.get(`${path}?${query}`)
-      .then(r => setData(r.data))
-      .catch(err => setError(err.response?.data?.error || err.message));
+      .then(r => { if (!cancelled) { hasData.current = true; setData(r.data); } })
+      .catch(err => { if (!cancelled) setError(err.response?.data?.error || err.message); })
+      .finally(() => { if (!cancelled) setRefreshing(false); });
+    return () => { cancelled = true; setRefreshing(false); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
@@ -541,12 +560,12 @@ function FinanceTab({ year }: { year: string }) {
               </ResponsiveContainer>
             </ChartCard>
 
-            <div className="bg-white rounded-2xl border border-gray-100 p-5 shadow-sm mt-5 overflow-x-auto">
+            <div className="bg-white rounded-2xl border border-gray-100 p-3 sm:p-5 shadow-sm mt-5">
               <table className="w-full text-sm">
                 <thead className="bg-gray-50">
                   <tr>
                     {['Category', 'Budgeted', 'Actual', 'Variance', 'Used'].map(h => (
-                      <th key={h} className="text-left px-4 py-2.5 text-[11px] font-bold text-gray-400 uppercase tracking-wide">{h}</th>
+                      <th key={h} className={`${h === 'Budgeted' ? 'hidden md:table-cell' : h === 'Actual' ? 'hidden sm:table-cell' : ''} text-left px-2 sm:px-4 py-2.5 text-[11px] font-bold text-gray-400 uppercase tracking-wide`}>{h}</th>
                     ))}
                   </tr>
                 </thead>
@@ -556,15 +575,20 @@ function FinanceTab({ year }: { year: string }) {
                     const over    = pctUsed > 100;
                     return (
                       <tr key={i}>
-                        <td className="px-4 py-2.5 font-semibold text-gray-700">{catLabel(b.category)}</td>
-                        <td className="px-4 py-2.5 text-gray-600">AED {(b.budgeted ?? 0).toLocaleString()}</td>
-                        <td className="px-4 py-2.5 text-gray-600">AED {(b.actual ?? 0).toLocaleString()}</td>
-                        <td className={`px-4 py-2.5 font-semibold ${(b.variance ?? 0) < 0 ? 'text-red-500' : 'text-emerald-600'}`}>
+                        <td className="px-2 sm:px-4 py-2.5 font-semibold text-gray-700">
+                          {catLabel(b.category)}
+                          <div className="md:hidden text-[11px] font-normal text-gray-500 tabular-nums">
+                            <span className="sm:hidden">AED {(b.actual ?? 0).toLocaleString()} of </span><span className="hidden sm:inline">Budget </span>AED {(b.budgeted ?? 0).toLocaleString()}
+                          </div>
+                        </td>
+                        <td className="hidden md:table-cell px-4 py-2.5 text-gray-600 whitespace-nowrap tabular-nums">AED {(b.budgeted ?? 0).toLocaleString()}</td>
+                        <td className="hidden sm:table-cell px-2 sm:px-4 py-2.5 text-gray-600 whitespace-nowrap tabular-nums">AED {(b.actual ?? 0).toLocaleString()}</td>
+                        <td className={`px-2 sm:px-4 py-2.5 font-semibold whitespace-nowrap tabular-nums ${(b.variance ?? 0) < 0 ? 'text-red-500' : 'text-emerald-600'}`}>
                           AED {(b.variance ?? 0).toLocaleString()}
                         </td>
-                        <td className="px-4 py-2.5">
+                        <td className="px-2 sm:px-4 py-2.5">
                           <div className="flex items-center gap-2">
-                            <div className="h-1.5 w-20 bg-gray-100 rounded-full overflow-hidden">
+                            <div className="hidden sm:block h-1.5 w-20 bg-gray-100 rounded-full overflow-hidden">
                               <div className="h-full rounded-full" style={{ width: `${Math.min(100, pctUsed)}%`, background: over ? RC.RED : RC.GREEN }} />
                             </div>
                             <span className={`text-xs font-bold ${over ? 'text-red-500' : 'text-gray-500'}`}>{pctUsed}%</span>
@@ -582,21 +606,21 @@ function FinanceTab({ year }: { year: string }) {
 
       <Section title="Accounts Summary" sub="Bank &amp; cash account balances">
         {accountsSummary.length === 0 ? <Empty label="No accounts set up yet" /> : (
-          <div className="bg-white rounded-2xl border border-gray-100 p-5 shadow-sm overflow-x-auto">
+          <div className="bg-white rounded-2xl border border-gray-100 p-3 sm:p-5 shadow-sm">
             <table className="w-full text-sm">
               <thead className="bg-gray-50">
                 <tr>
                   {['Account', 'Type', 'Balance'].map(h => (
-                    <th key={h} className="text-left px-4 py-2.5 text-[11px] font-bold text-gray-400 uppercase tracking-wide">{h}</th>
+                    <th key={h} className="text-left px-2 sm:px-4 py-2.5 text-[11px] font-bold text-gray-400 uppercase tracking-wide">{h}</th>
                   ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
                 {accountsSummary.map((a: any) => (
                   <tr key={a.id ?? a.name}>
-                    <td className="px-4 py-2.5 font-semibold text-gray-700">{a.name}</td>
-                    <td className="px-4 py-2.5 text-gray-600">{a.type}</td>
-                    <td className="px-4 py-2.5 font-bold text-gray-900">AED {(a.currentBalance ?? 0).toLocaleString()}</td>
+                    <td className="px-2 sm:px-4 py-2.5 font-semibold text-gray-700 break-words">{a.name}</td>
+                    <td className="px-2 sm:px-4 py-2.5 text-gray-600">{a.type}</td>
+                    <td className="px-2 sm:px-4 py-2.5 font-bold text-gray-900 whitespace-nowrap tabular-nums">AED {(a.currentBalance ?? 0).toLocaleString()}</td>
                   </tr>
                 ))}
               </tbody>
@@ -891,22 +915,22 @@ function CrmTab({ year }: { year: string }) {
 
         <ChartCard title="Lead Source Performance">
           {(data.pipeline?.leadSourcePerformance || []).length === 0 ? <Empty label="No lead-source data yet" /> : (
-            <div className="overflow-x-auto">
+            <div>
               <table className="w-full text-sm">
                 <thead className="bg-gray-50">
                   <tr>
                     {['Source', 'Deals', 'Won', 'Won Value'].map(h => (
-                      <th key={h} className="text-left px-4 py-2.5 text-[11px] font-bold text-gray-400 uppercase tracking-wide">{h}</th>
+                      <th key={h} className="text-left px-2 sm:px-4 py-2.5 text-[11px] font-bold text-gray-400 uppercase tracking-wide">{h}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-50">
                   {(data.pipeline?.leadSourcePerformance || []).map((s: any, i: number) => (
                     <tr key={i}>
-                      <td className="px-4 py-2.5 font-semibold text-gray-700">{s.source || 'Unknown'}</td>
-                      <td className="px-4 py-2.5 text-gray-600">{s.count}</td>
-                      <td className="px-4 py-2.5 text-gray-600">{s.wonCount}</td>
-                      <td className="px-4 py-2.5 font-bold text-gray-900">AED {(s.wonValue || 0).toLocaleString()}</td>
+                      <td className="px-2 sm:px-4 py-2.5 font-semibold text-gray-700 break-words">{s.source || 'Unknown'}</td>
+                      <td className="px-2 sm:px-4 py-2.5 text-gray-600 tabular-nums">{s.count}</td>
+                      <td className="px-2 sm:px-4 py-2.5 text-gray-600 tabular-nums">{s.wonCount}</td>
+                      <td className="px-2 sm:px-4 py-2.5 font-bold text-gray-900 whitespace-nowrap tabular-nums">AED {(s.wonValue || 0).toLocaleString()}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1407,14 +1431,14 @@ function ExportMenu({
         </div>
       )}
 
-      <div className="relative" ref={menuRef}>
+      <div className="relative" ref={menuRef} data-tour="reports-export">
         <button
           onClick={() => setOpen(o => !o)}
           disabled={!!loading}
           className="flex items-center gap-2 text-sm font-semibold text-gray-600 border border-gray-200 rounded-xl px-3 py-1.5 hover:bg-gray-50 transition-colors disabled:opacity-60"
         >
           {loading && loading !== 'pdf-all'
-            ? <><div className="w-3.5 h-3.5 border-2 border-gray-300 border-t-gray-600 rounded-full animate-spin" /> Exporting…</>
+            ? <><Spinner size={14} /> Exporting…</>
             : <><Download size={13} /> Export</>}
         </button>
 
@@ -1479,6 +1503,7 @@ function ExportMenu({
 export default function ReportsPage() {
   const [section, setSection] = useState('overview');
   const [year, setYear]       = useState(String(new Date().getFullYear()));
+  const [refreshing, setRefreshing] = useState(false);
   const contentRef            = useRef<HTMLDivElement>(null);
   const currentYear = new Date().getFullYear();
   const years = Array.from({ length: 5 }, (_, i) => String(currentYear - i));
@@ -1490,7 +1515,7 @@ export default function ReportsPage() {
       {/* Sidebar */}
       <aside className="hidden md:flex flex-col w-52 bg-white border-r border-gray-100 py-4 px-2 shrink-0">
         <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest px-3 mb-2">Reports</p>
-        <nav className="space-y-0.5">
+        <nav className="space-y-0.5" data-tour="reports-sections">
           {SECTIONS.map(s => {
             const Icon = s.icon;
             const isActive = section === s.id;
@@ -1517,11 +1542,11 @@ export default function ReportsPage() {
             <span className="font-bold text-gray-800">{active.label}</span>
           </div>
           <div className="flex items-center gap-3">
-            <select value={section} onChange={e => setSection(e.target.value)}
+            <select value={section} onChange={e => setSection(e.target.value)} data-tour="reports-sections"
               className="md:hidden text-sm border border-gray-200 rounded-lg px-3 py-1.5 focus:outline-none">
               {SECTIONS.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
             </select>
-            <select value={year} onChange={e => setYear(e.target.value)}
+            <select value={year} onChange={e => setYear(e.target.value)} data-tour="reports-year"
               className="text-sm border border-gray-200 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-primary-400/30 font-semibold">
               {years.map(y => <option key={y} value={y}>{y}</option>)}
             </select>
@@ -1530,7 +1555,9 @@ export default function ReportsPage() {
         </div>
 
         {/* Tab content */}
-        <div className="p-6" ref={contentRef}>
+        <div className="p-6" ref={contentRef} data-tour="reports-content">
+          <ReportRefreshCtx.Provider value={setRefreshing}>
+          <LoadingOverlay show={refreshing} label="Updating report…">
           {section === 'overview'          && <OverviewTab    year={year} />}
           {section === 'recruitment'       && <RecruitmentTab year={year} />}
           {section === 'placements-detail' && <PlacementsTab  year={year} />}
@@ -1539,6 +1566,8 @@ export default function ReportsPage() {
           {section === 'finance'           && <FinanceTab     year={year} />}
           {section === 'hr'                && <HrTab          year={year} />}
           {section === 'crm'               && <CrmTab         year={year} />}
+          </LoadingOverlay>
+          </ReportRefreshCtx.Provider>
         </div>
       </div>
     </div>

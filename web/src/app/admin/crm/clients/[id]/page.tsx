@@ -4,6 +4,7 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
+import { PageSkeleton, Skeleton, Spinner } from '@/components/ui/Loaders';
 import {
   BarChart, Bar, LineChart, Line, ComposedChart, AreaChart, Area,
   PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
@@ -21,9 +22,15 @@ import Modal from '@/components/admin/Modal';
 import ActivityTimeline from '@/components/admin/crm/ActivityTimeline';
 import ClientFormModal from '@/components/admin/crm/ClientFormModal';
 import ClientDocumentsPanel from '@/components/admin/crm/ClientDocumentsPanel';
-import { useAuth } from '@/lib/auth';
+import ContactsPanel from '@/components/admin/crm/ContactsPanel';
+import TasksPanel from '@/components/admin/crm/TasksPanel';
+import DealFormModal from '@/components/admin/crm/DealFormModal';
+import { ClientAccountCard, ClientFinancialsCard } from '@/components/admin/crm/ClientAccountPanel';
+import { LifecycleBadge, RatingBadge, ScoreChip, fmtMoney } from '@/components/admin/crm/crmMeta';
+import { useAuth, useCan } from '@/lib/auth';
+import { useSettings } from '@/lib/useSettings';
 
-const COLORS = ['#6366f1','#10b981','#f59e0b','#ef4444','#3b82f6','#a855f7','#ec4899','#14b8a6'];
+const COLORS = ['#102638','#C3A16A','#5F7891','#8A6D42','#9AACBE','#E0CEAE','#2F4B66','#D2B88C'];
 
 const DEAL_STAGE_COLORS: Record<string, string> = {
   LEAD: 'bg-gray-100 text-gray-600',
@@ -58,7 +65,7 @@ function Badge({ status }: { status: string }) {
   );
 }
 
-function KpiCard({ label, value, sub, icon: Icon, color = '#6366f1' }: any) {
+function KpiCard({ label, value, sub, icon: Icon, color = '#102638' }: any) {
   return (
     <div className="bg-white rounded-2xl border border-gray-100 p-4 shadow-sm">
       <div className="flex items-start justify-between mb-2">
@@ -73,7 +80,9 @@ function KpiCard({ label, value, sub, icon: Icon, color = '#6366f1' }: any) {
   );
 }
 
-const TABS = ['Overview', 'Deals', 'Jobs', 'Invoices', 'Follow-Ups', 'Enquiries', 'Placements', 'Timeline', 'Shared Candidates', 'Portal Users'];
+const TABS = ['Overview', 'Contacts', 'Deals', 'Tasks', 'Jobs', 'Invoices', 'Enquiries', 'Placements', 'Timeline', 'Shared Candidates', 'Portal Users'];
+/** Old tab names still used in links. */
+const TAB_ALIASES: Record<string, string> = { 'Follow-Ups': 'Tasks' };
 
 const SHARE_STATUS_COLORS: Record<string, string> = {
   SENT: 'bg-blue-100 text-blue-700',
@@ -91,8 +100,13 @@ export default function ClientDetailPage() {
   const router = useRouter();
   const qc = useQueryClient();
   const searchParams = useSearchParams();
-  const [tab, setTab] = useState(searchParams.get('tab') || 'Overview');
+  const initialTab = searchParams.get('tab') || 'Overview';
+  const [tab, setTab] = useState(TAB_ALIASES[initialTab] || initialTab);
   const isSuperAdmin = useAuth(s => s.user?.role) === 'SUPER_ADMIN';
+  const can = useCan();
+  const canEditClient = can('clients', 'edit');
+  // Company currency from Settings → General (falls back to AED).
+  const cur = useSettings().settings.currency || 'AED';
   // Requesting documents from a company is a Super Admin feature.
   const tabs = isSuperAdmin ? [...TABS, 'Documents'] : TABS;
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -110,7 +124,7 @@ export default function ClientDetailPage() {
     staleTime: 0,
   });
 
-  const { data: dealsData } = useQuery({
+  const { data: dealsData, isLoading: dealsLoading } = useQuery({
     queryKey: ['client-deals', id],
     queryFn: () => api.get('/deals', { params: { clientId: id, limit: 100 } }).then(r => r.data),
   });
@@ -119,16 +133,6 @@ export default function ClientDetailPage() {
   const { data: allTags = [] } = useQuery({
     queryKey: ['client-tags-all'],
     queryFn: () => api.get('/clients/tags/all').then(r => r.data),
-  });
-
-  const createDealMutation = useMutation({
-    mutationFn: (body: any) => api.post('/deals', { ...body, clientId: id }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['client-deals', id] });
-      toast.success('Deal created');
-      setNewDealOpen(false);
-    },
-    onError: (e: any) => toast.error(e.response?.data?.error || 'Failed to create deal'),
   });
 
   const updateClientMutation = useMutation({
@@ -150,15 +154,6 @@ export default function ClientDetailPage() {
     },
     onError: (e: any) => toast.error(e.response?.data?.error || 'Failed to update tags'),
   });
-
-  function handleNewDealSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const fd = new FormData(e.currentTarget);
-    const body: any = Object.fromEntries(fd.entries());
-    if (body.value) body.value = Number(body.value);
-    if (!body.expectedCloseDate) delete body.expectedCloseDate;
-    createDealMutation.mutate(body);
-  }
 
   const inviteMutation = useMutation({
     mutationFn: () => api.post('/client-users', { clientId: id, name: inviteName, email: inviteEmail, role: inviteRole }),
@@ -194,14 +189,10 @@ export default function ClientDetailPage() {
     onError: (e: any) => toast.error(e.response?.data?.error || 'Failed to reject'),
   });
 
-  if (isLoading) return (
-    <div className="flex items-center justify-center h-64">
-      <div className="w-8 h-8 border-2 border-primary-200 border-t-primary-500 rounded-full animate-spin" />
-    </div>
-  );
+  if (isLoading) return <div className="p-4 sm:p-6"><PageSkeleton variant="detail" /></div>;
   if (error || !data) return <div className="p-8 text-red-500">Failed to load client.</div>;
 
-  const { client, analytics, revenueByMonth, jobs, invoices, followUps, enquiries, placements, timeline, clientUsers = [], profileShares = [] } = data;
+  const { client, analytics, revenueByMonth, jobs, invoices, followUps, enquiries, placements, timeline, clientUsers = [], profileShares = [], financials } = data;
 
   function addTag(tag: string) {
     const t = tag.trim();
@@ -216,9 +207,9 @@ export default function ClientDetailPage() {
 
   // Outstanding invoices are SENT (awaiting payment) or OVERDUE; there is no PENDING invoice status.
   const invoiceBreakdown = [
-    { name: 'Paid',              value: invoices.filter((i: any) => i.status === 'PAID').length,    color: '#10b981' },
-    { name: 'Sent (unpaid)',     value: invoices.filter((i: any) => i.status === 'SENT').length,    color: '#f59e0b' },
-    { name: 'Overdue',           value: invoices.filter((i: any) => i.status === 'OVERDUE').length, color: '#ef4444' },
+    { name: 'Paid',              value: invoices.filter((i: any) => i.status === 'PAID').length,    color: '#1F8A57' },
+    { name: 'Sent (unpaid)',     value: invoices.filter((i: any) => i.status === 'SENT').length,    color: '#C3A16A' },
+    { name: 'Overdue',           value: invoices.filter((i: any) => i.status === 'OVERDUE').length, color: '#D23A4C' },
   ].filter(d => d.value > 0);
 
   const tagSuggestions = (allTags || [])
@@ -255,6 +246,12 @@ export default function ClientDetailPage() {
                   {client.isActive ? 'Active' : 'Inactive'}
                 </span>
                 {client.status && client.status !== 'APPROVED' && <Badge status={client.status} />}
+                <LifecycleBadge stage={client.lifecycleStage} />
+                <RatingBadge rating={client.rating} />
+                <span className="inline-flex items-center gap-1 text-[10px] text-gray-400">Lead score <ScoreChip score={client.leadScore} label="Lead score" /></span>
+                {financials?.overCreditLimit && (
+                  <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-600"><AlertCircle size={10} /> Over credit limit</span>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-3 mt-1.5">
                 {(client.industryRef?.name || client.industry) && (
@@ -290,20 +287,21 @@ export default function ClientDetailPage() {
                   <Mail size={11} /> {client.email}
                 </a>
                 <span className="text-xs text-gray-500 flex items-center gap-1"><Phone size={11} /> {client.phone}</span>
+                {client.owner?.name && <span className="text-xs text-gray-500">Owner: <span className="font-semibold text-gray-700">{client.owner.name}</span></span>}
               </div>
 
               {/* Tags editor */}
-              <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
-                <Tag size={11} className="text-gray-300 shrink-0" />
+              <div className="flex flex-wrap items-center gap-1.5 mt-2.5" data-tour="crm-client-tags">
+                {updateTagsMutation.isPending ? <Spinner size={11} /> : <Tag size={11} className="text-gray-300 shrink-0" />}
                 {(client.tags || []).map((t: string) => (
                   <span key={t} className="flex items-center gap-1 text-[10px] font-bold bg-gray-100 text-gray-600 pl-2 pr-1 py-0.5 rounded-full">
                     {t}
-                    <button onClick={() => removeTag(t)} className="hover:text-red-500 transition-colors" title="Remove tag">
+                    {canEditClient && <button onClick={() => removeTag(t)} disabled={updateTagsMutation.isPending} className="hover:text-red-500 transition-colors disabled:opacity-50" title="Remove tag">
                       <X size={10} />
-                    </button>
+                    </button>}
                   </span>
                 ))}
-                <div className="relative">
+                {canEditClient && <div className="relative">
                   <input
                     value={tagInput}
                     onChange={e => setTagInput(e.target.value)}
@@ -323,25 +321,25 @@ export default function ClientDetailPage() {
                       ))}
                     </div>
                   )}
-                </div>
+                </div>}
               </div>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button onClick={() => setEditOpen(true)}
+            {canEditClient && <button onClick={() => setEditOpen(true)} data-tour="crm-client-edit"
               className="text-sm font-semibold border border-gray-200 px-4 py-2 rounded-xl hover:bg-gray-50 transition-colors text-gray-600">
               Edit Client
-            </button>
-            <Link href={`/admin/crm/invoices/new?clientId=${id}`}
+            </button>}
+            {can('invoices', 'create') && <Link href={`/admin/crm/invoices/new?clientId=${id}`} data-tour="crm-client-new-invoice"
               className="text-sm font-semibold bg-primary-400 text-white px-4 py-2 rounded-xl hover:bg-primary-500 transition-colors">
               + Invoice
-            </Link>
+            </Link>}
           </div>
         </div>
 
         {client.status === 'PENDING' && (
-          <div className="mt-4 bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="mt-4 bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3" data-tour="crm-client-approval">
             <div className="flex items-center gap-2.5">
               <Clock size={16} className="text-amber-500 shrink-0" />
               <p className="text-sm text-amber-700 font-medium">
@@ -356,15 +354,17 @@ export default function ClientDetailPage() {
                   rejectMutation.mutate(reason);
                 }}
                 disabled={rejectMutation.isPending}
-                className="text-sm font-semibold border border-red-200 text-red-600 px-4 py-2 rounded-xl hover:bg-red-50 transition-colors disabled:opacity-60"
+                className="inline-flex items-center justify-center gap-2 text-sm font-semibold border border-red-200 text-red-600 px-4 py-2 rounded-xl hover:bg-red-50 transition-colors disabled:opacity-60"
               >
+                {rejectMutation.isPending && <Spinner size={14} />}
                 Reject
               </button>
               <button
                 onClick={() => approveMutation.mutate()}
                 disabled={approveMutation.isPending}
-                className="text-sm font-bold bg-emerald-500 text-white px-4 py-2 rounded-xl hover:bg-emerald-600 transition-colors disabled:opacity-60"
+                className="inline-flex items-center justify-center gap-2 text-sm font-bold bg-emerald-500 text-white px-4 py-2 rounded-xl hover:bg-emerald-600 transition-colors disabled:opacity-60"
               >
+                {approveMutation.isPending && <Spinner size={14} onDark />}
                 {approveMutation.isPending ? 'Approving…' : 'Approve Company'}
               </button>
             </div>
@@ -379,18 +379,19 @@ export default function ClientDetailPage() {
             <button
               onClick={() => approveMutation.mutate()}
               disabled={approveMutation.isPending}
-              className="text-sm font-bold bg-emerald-500 text-white px-4 py-2 rounded-xl hover:bg-emerald-600 transition-colors disabled:opacity-60 shrink-0"
+              className="inline-flex items-center justify-center gap-2 text-sm font-bold bg-emerald-500 text-white px-4 py-2 rounded-xl hover:bg-emerald-600 transition-colors disabled:opacity-60 shrink-0"
             >
+              {approveMutation.isPending && <Spinner size={14} onDark />}
               Approve Anyway
             </button>
           </div>
         )}
 
         {/* Tabs */}
-        <div className="flex gap-0.5 mt-5 overflow-x-auto">
+        <div className="flex flex-wrap gap-0.5 mt-5" data-tour="crm-client-tabs">
           {tabs.map(t => (
             <button key={t} onClick={() => setTab(t)}
-              className={`px-4 py-2 text-sm font-semibold rounded-xl whitespace-nowrap transition-all ${
+              className={`px-3 sm:px-4 py-2 text-sm font-semibold rounded-xl whitespace-nowrap transition-all ${
                 tab === t ? 'bg-primary-400 text-white shadow-sm' : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100'
               }`}>
               {t}
@@ -405,14 +406,20 @@ export default function ClientDetailPage() {
         {/* ── OVERVIEW ── */}
         {tab === 'Overview' && (
           <>
+            {/* Account + financials */}
+            <div className={`grid grid-cols-1 ${financials ? 'lg:grid-cols-2' : ''} gap-5 mb-6`}>
+              <ClientAccountCard client={client} />
+              <ClientFinancialsCard financials={financials} />
+            </div>
+
             {/* KPI strip */}
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 mb-6">
-              <KpiCard label="Total Revenue"    value={`AED ${analytics.revenue.totalRevenue.toLocaleString()}`} icon={DollarSign}  color="#6366f1" />
-              <KpiCard label="Paid"             value={`AED ${analytics.revenue.paidRevenue.toLocaleString()}`}  icon={CheckCircle2} color="#10b981" />
-              <KpiCard label="Pending"          value={`AED ${analytics.revenue.pendingRevenue.toLocaleString()}`} icon={Clock}     color="#f59e0b" />
-              <KpiCard label="Collection Rate"  value={`${analytics.revenue.collectionRate}%`}                   icon={TrendingUp}  color="#10b981" />
-              <KpiCard label="Jobs"             value={analytics.jobs.totalJobs}  sub={`${analytics.jobs.openJobs} open`}  icon={Briefcase}  color="#3b82f6" />
-              <KpiCard label="Placements"       value={analytics.placements}      sub={`${analytics.jobs.fillRate}% fill rate`} icon={Award}  color="#a855f7" />
+              <KpiCard label="Total Revenue"    value={`${cur} ${analytics.revenue.totalRevenue.toLocaleString()}`} icon={DollarSign}  color="#102638" />
+              <KpiCard label="Paid"             value={`${cur} ${analytics.revenue.paidRevenue.toLocaleString()}`}  icon={CheckCircle2} color="#1F8A57" />
+              <KpiCard label="Pending"          value={`${cur} ${analytics.revenue.pendingRevenue.toLocaleString()}`} icon={Clock}     color="#C3A16A" />
+              <KpiCard label="Collection Rate"  value={`${analytics.revenue.collectionRate}%`}                   icon={TrendingUp}  color="#1F8A57" />
+              <KpiCard label="Jobs"             value={analytics.jobs.totalJobs}  sub={`${analytics.jobs.openJobs} open`}  icon={Briefcase}  color="#5F7891" />
+              <KpiCard label="Placements"       value={analytics.placements}      sub={`${analytics.jobs.fillRate}% fill rate`} icon={Award}  color="#8A6D42" />
             </div>
 
             {/* Revenue chart + follow-ups donut */}
@@ -424,10 +431,10 @@ export default function ClientDetailPage() {
                     <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
                     <XAxis dataKey="month" tick={{ fontSize: 11 }} />
                     <YAxis tick={{ fontSize: 11 }} tickFormatter={(v: number) => `${(v/1000).toFixed(0)}k`} />
-                    <Tooltip formatter={(v: any) => `AED ${Number(v).toLocaleString()}`} />
+                    <Tooltip formatter={(v: any) => `${cur} ${Number(v).toLocaleString()}`} />
                     <Legend wrapperStyle={{ fontSize: 11 }} />
-                    <Bar  dataKey="total" name="Invoiced" fill="#6366f1" radius={[4,4,0,0]} fillOpacity={0.3} />
-                    <Line dataKey="paid"  name="Paid"     stroke="#10b981" strokeWidth={2} dot={false} />
+                    <Bar  dataKey="total" name="Invoiced" fill="#102638" radius={[4,4,0,0]} fillOpacity={0.3} />
+                    <Line dataKey="paid"  name="Paid"     stroke="#1F8A57" strokeWidth={2} dot={false} />
                   </ComposedChart>
                 </ResponsiveContainer>
               </div>
@@ -445,7 +452,7 @@ export default function ClientDetailPage() {
                       dataKey="value" nameKey="name"
                       cx="50%" cy="50%" innerRadius={55} outerRadius={80}
                     >
-                      {['#10b981','#6366f1','#94a3b8'].map((c, i) => <Cell key={i} fill={c} />)}
+                      {['#1F8A57','#102638','#94a3b8'].map((c, i) => <Cell key={i} fill={c} />)}
                     </Pie>
                     <Tooltip />
                     <Legend wrapperStyle={{ fontSize: 11 }} />
@@ -470,7 +477,7 @@ export default function ClientDetailPage() {
                         <p className="text-[10px] text-gray-400">{new Date(inv.createdAt).toLocaleDateString('en-AE')}</p>
                       </div>
                       <div className="text-right">
-                        <p className="text-xs font-bold text-gray-800">AED {inv.totalAmount.toLocaleString()}</p>
+                        <p className="text-xs font-bold text-gray-800">{inv.currency || cur} {inv.totalAmount.toLocaleString()}</p>
                         <Badge status={inv.status} />
                       </div>
                     </div>
@@ -502,8 +509,8 @@ export default function ClientDetailPage() {
               {/* Follow-ups */}
               <div className="bg-white rounded-2xl border border-gray-100 p-5 shadow-sm">
                 <div className="flex items-center justify-between mb-4">
-                  <p className="text-sm font-bold text-gray-700">Follow-Ups</p>
-                  <button onClick={() => setTab('Follow-Ups')} className="text-xs text-primary-500 font-semibold hover:underline">View all</button>
+                  <p className="text-sm font-bold text-gray-700">Tasks</p>
+                  <button onClick={() => setTab('Tasks')} className="text-xs text-primary-500 font-semibold hover:underline">View all</button>
                 </div>
                 <div className="space-y-3">
                   {followUps.slice(0, 5).map((f: any) => (
@@ -515,7 +522,7 @@ export default function ClientDetailPage() {
                       </div>
                     </div>
                   ))}
-                  {!followUps.length && <p className="text-xs text-gray-400">No follow-ups yet</p>}
+                  {!followUps.length && <p className="text-xs text-gray-400">No tasks yet</p>}
                 </div>
               </div>
             </div>
@@ -570,7 +577,7 @@ export default function ClientDetailPage() {
         {tab === 'Deals' && (
           <div className="space-y-4">
             <div className="flex justify-end">
-              <button onClick={() => setNewDealOpen(true)}
+              <button onClick={() => setNewDealOpen(true)} data-tour="crm-client-new-deal"
                 className="flex items-center gap-1.5 bg-primary-400 text-white text-xs font-bold px-3 py-2 rounded-xl hover:bg-primary-500 transition-colors">
                 <Plus size={13} /> New Deal
               </button>
@@ -580,7 +587,13 @@ export default function ClientDetailPage() {
                 <p className="font-bold text-gray-800">Deals ({deals.length})</p>
               </div>
               <div className="divide-y divide-gray-50">
-                {deals.length === 0 && <p className="px-5 py-8 text-sm text-gray-400 text-center">No deals yet</p>}
+                {dealsLoading && Array.from({ length: 3 }, (_, i) => (
+                  <div key={i} className="px-5 py-4 flex items-center gap-3" aria-hidden>
+                    <div className="flex-1 min-w-0 space-y-2"><Skeleton className="h-3.5 w-1/2" /><Skeleton className="h-2.5 w-1/3" /></div>
+                    <Skeleton className="h-6 w-20 rounded-full" />
+                  </div>
+                ))}
+                {!dealsLoading && deals.length === 0 && <p className="px-5 py-8 text-sm text-gray-400 text-center">No deals yet</p>}
                 {deals.map((d: any) => (
                   <Link key={d.id} href={`/admin/crm/deals/${d.id}`}
                     className="px-5 py-4 flex items-center justify-between gap-4 hover:bg-gray-50 transition-colors">
@@ -593,11 +606,17 @@ export default function ClientDetailPage() {
                       </div>
                       <p className="text-[11px] text-gray-400">
                         {d.expectedCloseDate ? `Expected close ${new Date(d.expectedCloseDate).toLocaleDateString('en-AE')}` : 'No expected close date'}
+                        {d.contact?.name ? ` · ${d.contact.name}` : ''}
                       </p>
+                      {d.nextStep && !['WON', 'LOST'].includes(d.stage) && (
+                        <p className={`text-[11px] mt-0.5 ${d.nextStepOverdue ? 'text-red-600 font-semibold' : 'text-gray-500'}`}>
+                          Next: {d.nextStep}{d.nextStepAt ? ` · ${new Date(d.nextStepAt).toLocaleDateString('en-AE')}` : ''}
+                        </p>
+                      )}
                     </div>
                     <div className="text-right shrink-0">
-                      <p className="text-sm font-bold text-gray-900">{d.currency || 'AED'} {Number(d.value || 0).toLocaleString()}</p>
-                      <p className="text-[10px] text-gray-400">{d.probability}% probability</p>
+                      <p className="text-sm font-bold text-gray-900">{d.currency || cur} {Number(d.value || 0).toLocaleString()}</p>
+                      <p className="text-[10px] text-gray-400 flex items-center justify-end gap-1">{d.probability}% · <ScoreChip score={d.score} label="Deal score" /></p>
                     </div>
                   </Link>
                 ))}
@@ -629,7 +648,7 @@ export default function ClientDetailPage() {
                       <div className="flex flex-wrap gap-3 text-[11px] text-gray-400">
                         {j.location && <span className="flex items-center gap-1"><MapPin size={10}/>{j.location}</span>}
                         <span className="flex items-center gap-1"><Users size={10}/>{j.positionsCount} position{j.positionsCount !== 1 ? 's' : ''} · {j.filledCount} filled</span>
-                        {j.salaryMin && <span className="flex items-center gap-1"><DollarSign size={10}/>AED {j.salaryMin.toLocaleString()}–{j.salaryMax?.toLocaleString()}</span>}
+                        {j.salaryMin && <span className="flex items-center gap-1"><DollarSign size={10}/>{cur} {j.salaryMin.toLocaleString()}–{j.salaryMax?.toLocaleString()}</span>}
                         <span>{new Date(j.createdAt).toLocaleDateString('en-AE')}</span>
                       </div>
                       {j.candidateJobs?.length > 0 && (
@@ -656,22 +675,21 @@ export default function ClientDetailPage() {
           <>
             {/* Revenue summary cards */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-5">
-              <KpiCard label="Total Invoiced" value={`AED ${analytics.revenue.totalRevenue.toLocaleString()}`} icon={DollarSign}  color="#6366f1" />
-              <KpiCard label="Paid"           value={`AED ${analytics.revenue.paidRevenue.toLocaleString()}`}  icon={CheckCircle2} color="#10b981" />
-              <KpiCard label="Pending"        value={`AED ${analytics.revenue.pendingRevenue.toLocaleString()}`} icon={Clock}     color="#f59e0b" />
-              <KpiCard label="Overdue"        value={`AED ${analytics.revenue.overdueRevenue.toLocaleString()}`} icon={AlertCircle} color="#ef4444" />
+              <KpiCard label="Total Invoiced" value={`${cur} ${analytics.revenue.totalRevenue.toLocaleString()}`} icon={DollarSign}  color="#102638" />
+              <KpiCard label="Paid"           value={`${cur} ${analytics.revenue.paidRevenue.toLocaleString()}`}  icon={CheckCircle2} color="#1F8A57" />
+              <KpiCard label="Pending"        value={`${cur} ${analytics.revenue.pendingRevenue.toLocaleString()}`} icon={Clock}     color="#C3A16A" />
+              <KpiCard label="Overdue"        value={`${cur} ${analytics.revenue.overdueRevenue.toLocaleString()}`} icon={AlertCircle} color="#D23A4C" />
             </div>
 
             <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
               <div className="px-5 py-4 border-b border-gray-100">
                 <p className="font-bold text-gray-800">Invoices ({invoices.length})</p>
               </div>
-              <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="bg-gray-50">
                     <tr>
-                      {['Invoice No','Date','Due Date','Amount','Tax','Total','Status'].map(h => (
-                        <th key={h} className="text-left px-4 py-3 text-[11px] font-bold text-gray-400 uppercase tracking-wide">{h}</th>
+                      {([['Invoice No',''],['Date','hidden sm:table-cell'],['Due Date','hidden md:table-cell'],['Amount','hidden lg:table-cell text-right'],['Tax','hidden lg:table-cell text-right'],['Total','text-right'],['Status','']] as [string,string][]).map(([h, cls]) => (
+                        <th key={h} className={`text-left px-3 sm:px-4 py-3 text-[11px] font-bold text-gray-400 uppercase tracking-wide whitespace-nowrap ${cls}`}>{h}</th>
                       ))}
                     </tr>
                   </thead>
@@ -680,56 +698,43 @@ export default function ClientDetailPage() {
                       <tr><td colSpan={7} className="text-center py-8 text-sm text-gray-400">No invoices yet</td></tr>
                     )}
                     {invoices.map((inv: any) => (
-                      <tr key={inv.id} className="hover:bg-gray-50 transition-colors">
-                        <td className="px-4 py-3 font-bold text-gray-700">{inv.invoiceNo}</td>
-                        <td className="px-4 py-3 text-gray-500 text-xs">{new Date(inv.createdAt).toLocaleDateString('en-AE')}</td>
-                        <td className="px-4 py-3 text-gray-500 text-xs">{inv.dueDate ? new Date(inv.dueDate).toLocaleDateString('en-AE') : '—'}</td>
-                        <td className="px-4 py-3 text-gray-700">AED {inv.amount.toLocaleString()}</td>
-                        <td className="px-4 py-3 text-gray-500">AED {inv.tax.toLocaleString()}</td>
-                        <td className="px-4 py-3 font-bold text-gray-900">AED {inv.totalAmount.toLocaleString()}</td>
-                        <td className="px-4 py-3"><Badge status={inv.status} /></td>
+                      <tr key={inv.id} className="hover:bg-gray-50 transition-colors align-top">
+                        <td className="px-3 sm:px-4 py-3 max-w-0 w-full">
+                          <div className="font-bold text-gray-700 truncate" title={inv.invoiceNo}>{inv.invoiceNo}</div>
+                          <div className="md:hidden text-[11px] text-gray-400 truncate">
+                            <span className="sm:hidden">{new Date(inv.createdAt).toLocaleDateString('en-AE')}</span>
+                            {inv.dueDate && <><span className="sm:hidden"> · </span>Due {new Date(inv.dueDate).toLocaleDateString('en-AE')}</>}
+                          </div>
+                        </td>
+                        <td className="hidden sm:table-cell px-3 sm:px-4 py-3 text-gray-500 text-xs whitespace-nowrap">{new Date(inv.createdAt).toLocaleDateString('en-AE')}</td>
+                        <td className="hidden md:table-cell px-3 sm:px-4 py-3 text-gray-500 text-xs whitespace-nowrap">{inv.dueDate ? new Date(inv.dueDate).toLocaleDateString('en-AE') : '—'}</td>
+                        <td className="hidden lg:table-cell px-3 sm:px-4 py-3 text-gray-700 text-right whitespace-nowrap tabular-nums">{inv.currency || cur} {inv.amount.toLocaleString()}</td>
+                        <td className="hidden lg:table-cell px-3 sm:px-4 py-3 text-gray-500 text-right whitespace-nowrap tabular-nums">{inv.currency || cur} {inv.tax.toLocaleString()}</td>
+                        <td className="px-3 sm:px-4 py-3 text-right whitespace-nowrap tabular-nums">
+                          <div className="font-bold text-gray-900">{inv.currency || cur} {inv.totalAmount.toLocaleString()}</div>
+                          <div className="lg:hidden text-[11px] text-gray-400">{inv.amount.toLocaleString()} + {inv.tax.toLocaleString()} tax</div>
+                        </td>
+                        <td className="px-3 sm:px-4 py-3 whitespace-nowrap"><Badge status={inv.status} /></td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-              </div>
             </div>
           </>
         )}
 
-        {/* ── FOLLOW-UPS ── */}
-        {tab === 'Follow-Ups' && (
+        {/* ── CONTACTS ── */}
+        {tab === 'Contacts' && <ContactsPanel clientId={id} />}
+
+        {/* ── TASKS ── */}
+        {tab === 'Tasks' && (
           <div className="space-y-4">
-            <div className="grid grid-cols-3 gap-4 mb-2">
-              <KpiCard label="Total"     value={analytics.followUps.totalFollowUps}     icon={Activity}      color="#6366f1" />
-              <KpiCard label="Completed" value={analytics.followUps.completedFollowUps} icon={CheckCircle2}  color="#10b981" />
-              <KpiCard label="Pending"   value={analytics.followUps.pendingFollowUps}   icon={Clock}         color="#f59e0b" />
+            <div className="grid grid-cols-3 gap-4">
+              <KpiCard label="Total"     value={analytics.followUps.totalFollowUps}     icon={Activity}      color="#102638" />
+              <KpiCard label="Completed" value={analytics.followUps.completedFollowUps} icon={CheckCircle2}  color="#1F8A57" />
+              <KpiCard label="Open"      value={analytics.followUps.pendingFollowUps}   icon={Clock}         color="#C3A16A" />
             </div>
-            <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-              <div className="px-5 py-4 border-b border-gray-100">
-                <p className="font-bold text-gray-800">All Follow-Ups ({followUps.length})</p>
-              </div>
-              <div className="divide-y divide-gray-50">
-                {followUps.length === 0 && <p className="px-5 py-8 text-sm text-gray-400 text-center">No follow-ups yet</p>}
-                {followUps.map((f: any) => (
-                  <div key={f.id} className="px-5 py-4 flex items-start gap-3">
-                    <div className={`mt-0.5 w-2 h-2 rounded-full shrink-0 ${f.isCompleted ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-0.5">
-                        <p className="text-sm font-bold text-gray-800">{f.subject}</p>
-                        <span className="text-[10px] font-bold bg-gray-100 text-gray-500 px-2 py-0.5 rounded-full">{f.type}</span>
-                        {f.isCompleted && <span className="text-[10px] font-bold bg-emerald-100 text-emerald-600 px-2 py-0.5 rounded-full">Done</span>}
-                      </div>
-                      {f.notes && <p className="text-xs text-gray-400 mt-0.5">{f.notes}</p>}
-                      <div className="flex gap-3 text-[10px] text-gray-400 mt-1">
-                        <span>Due: {new Date(f.dueDate).toLocaleDateString('en-AE')}</span>
-                        {f.completedAt && <span>Completed: {new Date(f.completedAt).toLocaleDateString('en-AE')}</span>}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <TasksPanel clientId={id} />
           </div>
         )}
 
@@ -763,17 +768,16 @@ export default function ClientDetailPage() {
         {/* ── PLACEMENTS ── */}
         {tab === 'Placements' && (
           <div className="space-y-5">
-            <KpiCard label="Total Placements" value={placements.length} icon={Award} color="#a855f7" />
+            <KpiCard label="Total Placements" value={placements.length} icon={Award} color="#8A6D42" />
             <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
               <div className="px-5 py-4 border-b border-gray-100">
                 <p className="font-bold text-gray-800">Placed Candidates ({placements.length})</p>
               </div>
-              <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="bg-gray-50">
                     <tr>
-                      {['Candidate','Nationality','Job Title','Placement Date'].map(h => (
-                        <th key={h} className="text-left px-4 py-3 text-[11px] font-bold text-gray-400 uppercase tracking-wide">{h}</th>
+                      {([['Candidate',''],['Nationality','hidden sm:table-cell'],['Job Title','hidden md:table-cell'],['Placement Date','']] as [string,string][]).map(([h, cls]) => (
+                        <th key={h} className={`text-left px-3 sm:px-4 py-3 text-[11px] font-bold text-gray-400 uppercase tracking-wide whitespace-nowrap ${cls}`}>{h}</th>
                       ))}
                     </tr>
                   </thead>
@@ -782,16 +786,20 @@ export default function ClientDetailPage() {
                       <tr><td colSpan={4} className="text-center py-8 text-sm text-gray-400">No placements yet</td></tr>
                     )}
                     {placements.map((p: any, i: number) => (
-                      <tr key={i} className="hover:bg-gray-50 transition-colors">
-                        <td className="px-4 py-3 font-bold text-gray-700">{p.candidateName}</td>
-                        <td className="px-4 py-3 text-gray-500 text-xs">{p.nationality || '—'}</td>
-                        <td className="px-4 py-3 text-gray-600">{p.jobTitle}</td>
-                        <td className="px-4 py-3 text-gray-500 text-xs">{new Date(p.date).toLocaleDateString('en-AE')}</td>
+                      <tr key={i} className="hover:bg-gray-50 transition-colors align-top">
+                        <td className="px-3 sm:px-4 py-3 max-w-0 w-[40%]">
+                          <div className="font-bold text-gray-700 truncate" title={p.candidateName}>{p.candidateName}</div>
+                          <div className="md:hidden text-xs text-gray-500 truncate">
+                            {p.jobTitle}<span className="sm:hidden">{p.nationality ? ` · ${p.nationality}` : ''}</span>
+                          </div>
+                        </td>
+                        <td className="hidden sm:table-cell px-3 sm:px-4 py-3 text-gray-500 text-xs">{p.nationality || '—'}</td>
+                        <td className="hidden md:table-cell px-3 sm:px-4 py-3 text-gray-600">{p.jobTitle}</td>
+                        <td className="px-3 sm:px-4 py-3 text-gray-500 text-xs whitespace-nowrap">{new Date(p.date).toLocaleDateString('en-AE')}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-              </div>
             </div>
           </div>
         )}
@@ -879,7 +887,7 @@ export default function ClientDetailPage() {
         {tab === 'Portal Users' && (
           <div className="space-y-4">
             <div className="flex justify-end">
-              <button onClick={() => setInviteOpen(v => !v)} className="flex items-center gap-1.5 bg-primary-400 text-white text-xs font-bold px-3 py-2 rounded-xl hover:bg-primary-500 transition-colors">
+              <button onClick={() => setInviteOpen(v => !v)} data-tour="crm-client-invite-portal-user" className="flex items-center gap-1.5 bg-primary-400 text-white text-xs font-bold px-3 py-2 rounded-xl hover:bg-primary-500 transition-colors">
                 <UserPlus size={13} /> Invite Portal User
               </button>
             </div>
@@ -906,7 +914,7 @@ export default function ClientDetailPage() {
                   disabled={!inviteName || !inviteEmail || inviteMutation.isPending}
                   className="btn-primary text-sm py-2.5 justify-center disabled:opacity-50"
                 >
-                  {inviteMutation.isPending ? 'Sending…' : 'Send Invite'}
+                  {inviteMutation.isPending && <Spinner size={14} onDark />}{inviteMutation.isPending ? 'Sending…' : 'Send Invite'}
                 </button>
               </div>
             )}
@@ -935,13 +943,15 @@ export default function ClientDetailPage() {
                     <div className="flex items-center gap-1 shrink-0">
                       {!u.acceptedAt && (
                         <button onClick={() => resendInviteMutation.mutate(u.id)} title="Resend invite"
-                          className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors">
-                          <Send size={13} />
+                          disabled={resendInviteMutation.isPending && resendInviteMutation.variables === u.id}
+                          className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors disabled:opacity-60">
+                          {resendInviteMutation.isPending && resendInviteMutation.variables === u.id ? <Spinner size={13} /> : <Send size={13} />}
                         </button>
                       )}
                       <button onClick={() => toggleActiveMutation.mutate(u.id)} title={u.isActive ? 'Deactivate' : 'Activate'}
-                        className={`p-1.5 rounded-lg transition-colors ${u.isActive ? 'text-red-400 hover:bg-red-50' : 'text-emerald-500 hover:bg-emerald-50'}`}>
-                        <Power size={13} />
+                        disabled={toggleActiveMutation.isPending && toggleActiveMutation.variables === u.id}
+                        className={`p-1.5 rounded-lg transition-colors disabled:opacity-60 ${u.isActive ? 'text-red-400 hover:bg-red-50' : 'text-emerald-500 hover:bg-emerald-50'}`}>
+                        {toggleActiveMutation.isPending && toggleActiveMutation.variables === u.id ? <Spinner size={13} /> : <Power size={13} />}
                       </button>
                     </div>
                   </div>
@@ -952,42 +962,8 @@ export default function ClientDetailPage() {
         )}
       </div>
 
-      {/* New Deal Modal */}
-      <Modal isOpen={newDealOpen} onClose={() => setNewDealOpen(false)} title="New Deal" size="sm">
-        <form onSubmit={handleNewDealSubmit} className="space-y-3">
-          <div>
-            <label className="label">Title *</label>
-            <input name="title" required placeholder="e.g. Recruitment Retainer" className="input" />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="label">Value</label>
-              <input name="value" type="number" step="0.01" min="0" placeholder="0" className="input" />
-            </div>
-            <div>
-              <label className="label">Currency</label>
-              <select name="currency" defaultValue="AED" className="input">
-                <option value="AED">AED</option>
-                <option value="USD">USD</option>
-                <option value="EUR">EUR</option>
-                <option value="GBP">GBP</option>
-              </select>
-            </div>
-          </div>
-          <div>
-            <label className="label">Expected Close Date</label>
-            <input name="expectedCloseDate" type="date" className="input" />
-          </div>
-          <div className="flex gap-2 pt-2">
-            <button type="button" onClick={() => setNewDealOpen(false)} className="btn-outline flex-1 justify-center">
-              Cancel
-            </button>
-            <button type="submit" disabled={createDealMutation.isPending} className="btn-primary flex-1 justify-center disabled:opacity-60">
-              {createDealMutation.isPending ? 'Creating…' : 'Create Deal'}
-            </button>
-          </div>
-        </form>
-      </Modal>
+      <DealFormModal isOpen={newDealOpen} onClose={() => setNewDealOpen(false)} clientId={id}
+        onSaved={() => qc.invalidateQueries({ queryKey: ['client-deals', id] })} />
 
       <ClientFormModal
         isOpen={editOpen}

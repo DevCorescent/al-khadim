@@ -5,9 +5,10 @@
  */
 import { prisma } from '@/lib/prisma';
 import type { AiTool } from './_registry';
+import { argDateEnd, dateRange, dubaiKey, thisMonth } from './_util';
 
-const HR_ROLES = ['SUPER_ADMIN', 'ADMIN', 'RECRUITER', 'HR'];
-const SUMMARY_ROLES = ['SUPER_ADMIN', 'ADMIN', 'RECRUITER', 'HR', 'MANAGER', 'VIEWER'];
+
+
 
 const EMPLOYEE_STATUSES = ['ACTIVE', 'INACTIVE', 'ON_LEAVE', 'TERMINATED', 'RESIGNED'];
 const LEAVE_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED'];
@@ -28,7 +29,7 @@ const tools: AiTool[] = [
       },
       additionalProperties: false,
     },
-    allowedRoles: HR_ROLES,
+    permission: { module: 'employees', action: 'view' }, group: 'ask',
     handler: async (args) => {
       const where: any = {};
       if (args.status) where.status = args.status;
@@ -72,11 +73,9 @@ const tools: AiTool[] = [
       },
       additionalProperties: false,
     },
-    allowedRoles: SUMMARY_ROLES,
+    permission: { module: 'attendance', action: 'view' }, group: 'report',
     handler: async (args) => {
-      const now = new Date();
-      const from = args.fromDate ? new Date(args.fromDate) : new Date(now.getFullYear(), now.getMonth(), 1);
-      const to = args.toDate ? new Date(args.toDate) : now;
+      const { from, to, label } = dateRange(args, { from: thisMonth().from, to: argDateEnd(dubaiKey(), 'today')! });
       const where: any = { date: { gte: from, lte: to } };
       const [groups, avgAgg] = await Promise.all([
         prisma.attendance.groupBy({ by: ['status'], where, _count: { _all: true } }),
@@ -90,7 +89,7 @@ const tools: AiTool[] = [
       const avgHours = avgAgg._avg.hoursWorked != null ? Math.round(avgAgg._avg.hoursWorked * 10) / 10 : null;
       const avgOvertime = avgAgg._avg.overtime != null ? Math.round(avgAgg._avg.overtime * 10) / 10 : null;
       return {
-        summary: `${total} attendance record${total === 1 ? '' : 's'} between ${from.toDateString()} and ${to.toDateString()}.` +
+        summary: `${total} attendance record${total === 1 ? '' : 's'} for ${label}.` +
           `${avgHours != null ? ` Average hours worked: ${avgHours}.` : ''}${avgOvertime != null ? ` Average overtime: ${avgOvertime}.` : ''}`,
         table,
       };
@@ -108,7 +107,7 @@ const tools: AiTool[] = [
       },
       additionalProperties: false,
     },
-    allowedRoles: HR_ROLES,
+    permission: { module: 'leave', action: 'view' }, group: 'ask',
     handler: async (args) => {
       const where: any = {};
       if (args.status) where.status = args.status;
@@ -153,7 +152,7 @@ const tools: AiTool[] = [
       },
       additionalProperties: false,
     },
-    allowedRoles: HR_ROLES,
+    permission: [{ module: 'employees', action: 'view' }, { module: 'documents', action: 'view' }], group: 'report',
     handler: async (args) => {
       const withinDays = args.withinDays || 30;
       const now = new Date();

@@ -184,7 +184,7 @@ function StylePanel({ node, device, setDevice, onChange }: InspectorProps) {
           <Row label="Transform" {...rp('textTransform')}><SelectIn value={get('textTransform')} placeholder="None" onChange={v => set({ textTransform: v })} options={[['uppercase', 'UPPERCASE'], ['capitalize', 'Capitalise'], ['lowercase', 'lowercase'], ['none', 'None']]} /></Row>
           <Row label="Style" {...rp('fontStyle')}><SelectIn value={get('fontStyle')} placeholder="Normal" onChange={v => set({ fontStyle: v })} options={[['italic', 'Italic'], ['normal', 'Normal']]} /></Row>
           <Row label="Decoration" {...rp('textDecoration')}><SelectIn value={get('textDecoration')} placeholder="None" onChange={v => set({ textDecoration: v })} options={[['underline', 'Underline'], ['line-through', 'Strike'], ['none', 'None']]} /></Row>
-          <Row label="Text shadow" {...rp('textShadow')}><SelectIn value={get('textShadow')} placeholder="None" onChange={v => set({ textShadow: v })} options={[['0 1px 2px rgba(0,0,0,.25)', 'Subtle'], ['0 4px 16px rgba(0,0,0,.45)', 'Strong'], ['0 0 24px rgba(198,161,91,.6)', 'Gold glow'], ['none', 'None']]} /></Row>
+          <Row label="Text shadow" {...rp('textShadow')}><SelectIn value={get('textShadow')} placeholder="None" onChange={v => set({ textShadow: v })} options={[['0 1px 2px rgba(0,0,0,.25)', 'Subtle'], ['0 4px 16px rgba(0,0,0,.45)', 'Strong'], ['0 0 24px rgba(195,161,106,.6)', 'Gold glow'], ['none', 'None']]} /></Row>
         </Grid2>
       </Group>
 

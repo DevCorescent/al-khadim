@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useTrackingTemplates } from '@/lib/industryTracking';
 import IndustryTrackingTabs from '@/components/IndustryTrackingTabs';
 import { Briefcase, ClipboardList } from 'lucide-react';
+import { Skeleton, SkeletonText } from '@/components/ui/Loaders';
 
 export default function CandidateTrackingPage() {
   const { accessToken } = useCandidateAuth();
@@ -29,9 +30,15 @@ export default function CandidateTrackingPage() {
       </div>
 
       {isLoading ? (
-        <div className="text-center py-12 text-gray-400">Loading…</div>
+        <div role="status" aria-label="Loading" className="space-y-4">
+          <Skeleton className="h-2.5 w-32" />
+          <div className="flex gap-2 overflow-hidden">
+            {[0, 1, 2, 3].map(i => <Skeleton key={i} className="h-9 w-24 rounded-xl shrink-0" />)}
+          </div>
+          <div className="bg-white/80 rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-5"><SkeletonText lines={6} /></div>
+        </div>
       ) : list.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-gray-200 p-10 text-center">
+        <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-10 text-center">
           <ClipboardList size={28} className="text-gray-300 mx-auto mb-3" />
           <p className="text-sm font-semibold text-gray-700">No tracking shared with you yet</p>
           <p className="text-xs text-gray-400 mt-1">Once Al Khadim makes your placement tracking visible, it will appear here</p>

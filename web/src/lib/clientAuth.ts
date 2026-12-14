@@ -75,7 +75,12 @@ export const useClientAuth = create<ClientAuthState>()(
         refreshToken: s.refreshToken,
         isAuthenticated: s.isAuthenticated,
       }),
-      onRehydrateStorage: () => (state) => { state?.setHasHydrated(true); },
+      // Also flip the flag when reading storage fails (state is undefined then), otherwise
+      // the portal layout would show its full-page loader forever.
+      onRehydrateStorage: () => (state) => {
+        if (state) state.setHasHydrated(true);
+        else if (typeof window !== 'undefined') setTimeout(() => useClientAuth.setState({ _hasHydrated: true }), 0);
+      },
     }
   )
 );
@@ -100,7 +105,6 @@ function portalClient(): AxiosInstance {
  * Axios instance with client (company portal) auth. The argument is kept for existing call sites;
  * the instance always uses the latest token from the store.
  */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function clientApi(_accessToken?: string | null): AxiosInstance {
   return portalClient();
 }

@@ -2,7 +2,8 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import { Eye, Loader2, PencilLine } from 'lucide-react';
+import { Eye, PencilLine } from 'lucide-react';
+import { FullPageLoader } from '@/components/ui/Loaders';
 import api from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { normalizeDoc } from '@/lib/pageBuilder/doc';
@@ -43,7 +44,9 @@ export default function PagePreview({ params, searchParams }: { params: { id: st
     return <div className="min-h-screen grid place-items-center text-sm text-gray-500">Sign in to the admin panel to preview pages. <Link href="/login" className="underline ml-1">Sign in</Link></div>;
   }
   if (!page.data || !site.data) {
-    return <div className="min-h-screen grid place-items-center text-gray-400">{page.isError ? 'Page not found' : <Loader2 className="animate-spin" />}</div>;
+    return page.isError
+      ? <div className="min-h-screen grid place-items-center text-gray-400">Page not found</div>
+      : <FullPageLoader label="Loading preview…" />;
   }
   const cfg = site.data || {};
   const content = {

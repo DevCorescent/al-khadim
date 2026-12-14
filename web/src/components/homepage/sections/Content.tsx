@@ -64,10 +64,11 @@ function MediaSplit({ s, children, badge }: { s: HomeSection; children: React.Re
   const left = s.imagePosition !== 'right';
   return (
     <Container className="grid lg:grid-cols-2 gap-12 lg:gap-20 items-center">
-      <div className={`hp-reveal relative ${left ? '' : 'lg:order-2'}`}>
+      <div className={`relative ${left ? 'hp-reveal-left' : 'hp-reveal-right lg:order-2'}`}>
         <div aria-hidden className={`absolute -top-4 ${left ? '-left-4' : '-right-4'} w-28 h-28 rounded-hp-card bg-hp-gold/25`} />
-        <div className="relative aspect-[4/3.4] rounded-[calc(var(--hp-radius-card)*1.4)] overflow-hidden shadow-xl">
-          <img src={image} alt="" loading="lazy" className="w-full h-full object-cover" />
+        <div aria-hidden className={`absolute -bottom-5 ${left ? '-right-5' : '-left-5'} w-40 h-40 rounded-full border-2 border-dashed border-hp-primary/15`} />
+        <div className="hp-reveal-zoom relative aspect-[4/3.4] rounded-[calc(var(--hp-radius-card)*1.4)] overflow-hidden shadow-[0_30px_70px_-30px_rgba(8,21,32,0.45)]">
+          <img src={image} alt="" loading="lazy" className="w-full h-full object-cover transition-transform duration-[1.2s] hover:scale-105" />
         </div>
         {badge}
       </div>
@@ -81,7 +82,7 @@ export function About({ s }: { s: HomeSection }) {
   const tone = sectionTone(s);
   const bullets = list(s.bullets).filter((b: any) => b?.text);
   const badge = (s.badgeValue || s.badgeLabel) ? (
-    <div className="absolute -bottom-6 right-6 sm:right-10 bg-hp-primary text-white rounded-hp-card px-6 py-5 shadow-2xl max-w-[220px]">
+    <div className="hp-float absolute -bottom-6 right-6 sm:right-10 bg-hp-primary text-white rounded-hp-card px-6 py-5 shadow-2xl max-w-[220px] ring-4 ring-white">
       {s.badgeValue && <p className="hp-heading text-4xl font-semibold leading-none">{s.badgeValue}</p>}
       {s.badgeLabel && <p className="text-xs text-white/80 mt-2 leading-snug">{s.badgeLabel}</p>}
     </div>
@@ -173,9 +174,9 @@ export function Stats({ s }: { s: HomeSection }) {
 }
 
 /** A low skyline silhouette for the bottom of dark bands. */
-function Skyline() {
+function Skyline({ light = false }: { light?: boolean } = {}) {
   return (
-    <svg aria-hidden viewBox="0 0 1200 120" preserveAspectRatio="none" className="absolute inset-x-0 bottom-0 w-full h-14 text-white opacity-[0.05] pointer-events-none">
+    <svg aria-hidden viewBox="0 0 1200 120" preserveAspectRatio="none" className={`absolute inset-x-0 bottom-0 w-full h-14 pointer-events-none ${light ? 'text-hp-primary opacity-[0.06]' : 'text-white opacity-[0.05]'}`}>
       <path fill="currentColor" d="M0 120V92h40V70h22v22h26V58h18v34h30V80h20V40h8V20h4v20h8v52h34V66h26v26h22V52h30v40h18V74h28v18h40V30l10-14 10 14v62h24V60h36v32h20V44h22v48h30V70h24v22h34V36h6V8h6v28h6v56h30V64h28v28h22V50h34v42h26V76h30v16h40V56h24v36h20V68h30v24h38V48h26v44h20V80h40v40z" />
     </svg>
   );
@@ -187,13 +188,13 @@ function StatsBand({ s, items }: { s: HomeSection; items: any[] }) {
   const dark = sectionTone(s) === 'dark';
   return (
     <Section s={s}>
-      <Skyline />
+      {dark && <Skyline />}
       <Container>
         {(s.eyebrow || s.title || s.subtitle) && <SectionHeading s={s} className="mb-10" />}
-        <div className={`grid grid-cols-2 ${BAND_COLS[Math.min(6, Math.max(2, items.length))]} gap-x-4 gap-y-6`}>
+        <div className={`grid grid-cols-2 ${BAND_COLS[Math.min(6, Math.max(2, items.length))]} gap-x-4 gap-y-6 ${dark ? '' : 'relative bg-white rounded-hp-card px-5 sm:px-8 py-7 shadow-[0_24px_60px_-32px_rgba(8,21,32,0.4)] ring-1 ring-hp-text/[0.05]'}`}>
           {items.map((x: any, i: number) => (
             <div key={i} className={`hp-reveal flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3.5 px-0 sm:px-2 lg:px-5 ${i === items.length - 1 && items.length % 2 ? 'col-span-2 lg:col-span-1' : ''} ${i > 0 ? (dark ? 'lg:border-l lg:border-white/10' : 'lg:border-l lg:border-hp-text/10') : ''}`}>
-              <span className="text-hp-gold shrink-0"><Icon name={x.icon} fallback="Star" size={30} strokeWidth={1.3} /></span>
+              <span className={`shrink-0 ${dark ? 'text-hp-gold' : 'grid place-items-center w-12 h-12 rounded-2xl bg-gradient-to-br from-hp-gold/20 to-hp-primary/10 text-hp-primary'}`}><Icon name={x.icon} fallback="Star" size={dark ? 30 : 24} strokeWidth={dark ? 1.3 : 1.6} /></span>
               <div className="min-w-0">
                 <p className={`hp-heading font-semibold leading-tight ${dark ? 'text-white' : 'text-hp-text'} ${String(x.value).length > 12 ? 'text-[15px]' : 'text-[22px]'}`}>
                   {x.prefix}<Counter value={String(x.value)} animate={s.animate !== false} /><span className="text-hp-gold">{x.suffix}</span>
@@ -223,10 +224,10 @@ export function Services({ s }: { s: HomeSection }) {
         <div className={`grid grid-cols-1 ${COLS[s.columns] || COLS['4']} gap-5`}>
           {items.map((x: any, i: number) => (
             <MaybeLink key={i} href={x.href}
-              className={`hp-reveal group relative flex flex-col overflow-hidden rounded-hp-card transition-all duration-300 hover:-translate-y-1 ${
+              className={`hp-reveal hp-spot hp-tilt group relative flex flex-col overflow-hidden rounded-hp-card ${
                 style === 'elevated'
                   ? (dark ? 'bg-white/5 ring-1 ring-white/10 hover:bg-white/10' : 'bg-white shadow-[0_2px_20px_-6px_rgba(0,0,0,0.12)] hover:shadow-[0_20px_50px_-12px_rgba(0,0,0,0.22)]')
-                  : (dark ? 'border border-white/10 hover:border-hp-gold/60' : 'bg-white border border-hp-text/10 hover:border-hp-primary/40 hover:shadow-xl')
+                  : (dark ? 'border border-white/10 hover:border-hp-gold/60' : 'bg-white border border-hp-text/10 hover:border-transparent hover:shadow-[0_28px_60px_-28px_rgba(16,38,56,0.45)]')
               }`}>
               {style === 'image' && mediaUrl(x.image) && (
                 <div className="aspect-[16/10] overflow-hidden">
@@ -270,11 +271,12 @@ export function Process({ s }: { s: HomeSection }) {
         <SectionHeading s={s} />
         <div className="relative">
           <div aria-hidden className={`hidden lg:block absolute top-8 left-[12%] right-[12%] border-t-2 border-dashed ${dark ? 'border-white/15' : 'border-hp-primary/20'}`} />
+          <div aria-hidden className="hp-draw hidden lg:block absolute top-[31px] left-[12%] right-[12%] h-[3px] rounded-full bg-gradient-to-r from-hp-primary via-hp-gold to-hp-accent" />
           <ol className={`grid grid-cols-1 sm:grid-cols-2 ${cols} gap-10 lg:gap-8`}>
             {items.map((x: any, i: number) => (
-              <li key={i} className="hp-reveal relative text-center" style={{ transitionDelay: `${i * 90}ms` }}>
+              <li key={i} className="hp-reveal group relative text-center">
                 <div className="relative inline-flex mb-6">
-                  <span className={`grid place-items-center w-16 h-16 rounded-full ring-8 ${dark ? 'bg-hp-ink text-hp-gold ring-hp-ink border border-hp-gold/40' : 'bg-white text-hp-primary ring-white border border-hp-primary/25 shadow-lg'} relative z-10`}>
+                  <span style={{ '--hp-pd': `${i * 0.7}s` } as React.CSSProperties} className={`hp-pulse grid place-items-center w-16 h-16 rounded-full transition-all duration-300 group-hover:-translate-y-1 ${dark ? 'bg-hp-ink text-hp-gold border border-hp-gold/40' : 'bg-white text-hp-primary border border-hp-primary/25 group-hover:bg-hp-primary group-hover:text-white'} relative z-10`}>
                     <Icon name={x.icon} size={26} strokeWidth={1.6} />
                   </span>
                   <span className="absolute -top-1 -right-2 z-20 grid place-items-center w-7 h-7 rounded-full bg-hp-accent text-white text-[11px] font-bold shadow">
@@ -305,16 +307,22 @@ export function Industries({ s }: { s: HomeSection }) {
       <Section s={s}>
         <Container>
           {s.title && <p className={`hp-reveal text-center text-[11px] sm:text-xs font-semibold uppercase tracking-[0.4em] mb-6 ${dark ? 'text-white/80' : 'text-hp-text'}`}>{s.title.replace(/\*/g, '')}</p>}
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 xl:grid-flow-col xl:auto-cols-fr xl:grid-cols-none">
-            {items.map((x: any, i: number) => (
-              <MaybeLink key={i} href={x.href}
-                className={`hp-reveal group flex flex-col items-center justify-start gap-2.5 px-2 py-3 text-center xl:border-l first:xl:border-l-0 ${dark ? 'border-white/10' : 'border-hp-text/10'}`}>
-                <span className="text-hp-gold transition-transform duration-300 group-hover:-translate-y-1">
-                  <Icon name={x.icon} size={28} strokeWidth={1.3} />
-                </span>
-                <span className={`text-[12px] font-medium leading-tight ${dark ? 'text-white/85 group-hover:text-hp-gold' : 'text-hp-text group-hover:text-hp-primary'} transition-colors`}>{x.label}</span>
-              </MaybeLink>
-            ))}
+          <div className="hp-reveal hp-ribbon overflow-hidden -mx-5 sm:mx-0 py-2">
+            <div className="hp-ribbon-track" style={{ '--hp-ribbon-speed': `${Math.max(28, items.length * 4)}s` } as React.CSSProperties}>
+              {[0, 1].map(copy => (
+                <div key={copy} aria-hidden={copy === 1 || undefined} className={`flex shrink-0 ${copy === 1 ? 'hp-ribbon-dup' : ''}`}>
+                  {items.map((x: any, i: number) => (
+                    <MaybeLink key={i} href={copy === 0 ? x.href : undefined}
+                      className={`group flex items-center gap-3 mx-1.5 sm:mx-2 my-1 pl-2 pr-5 py-2 rounded-full whitespace-nowrap transition-all duration-300 ${dark ? 'bg-white/5 ring-1 ring-white/10 hover:ring-hp-gold/60' : 'bg-white ring-1 ring-hp-text/[0.07] shadow-[0_8px_24px_-16px_rgba(8,21,32,0.35)] hover:ring-hp-primary/30 hover:shadow-[0_14px_30px_-16px_rgba(16,38,56,0.5)]'}`}>
+                      <span className={`grid place-items-center w-10 h-10 rounded-full transition-colors duration-300 ${dark ? 'bg-hp-gold/15 text-hp-gold' : 'bg-hp-sand text-hp-gold group-hover:bg-hp-primary group-hover:text-white'}`}>
+                        <Icon name={x.icon} size={20} strokeWidth={1.5} />
+                      </span>
+                      <span className={`text-[13px] font-semibold ${dark ? 'text-white/85' : 'text-hp-text'}`}>{x.label}</span>
+                    </MaybeLink>
+                  ))}
+                </div>
+              ))}
+            </div>
           </div>
           {action && <div className="mt-8 text-center">{action}</div>}
         </Container>
@@ -363,9 +371,10 @@ export function Features({ s }: { s: HomeSection }) {
   const items = list(s.items).filter((x: any) => x?.title);
   const image = mediaUrl(s.image);
   const card = (x: any, i: number) => (
-    <div key={i} className={`hp-reveal group relative p-7 rounded-hp-card transition-all duration-300 ${dark ? 'bg-white/5 ring-1 ring-white/10 hover:bg-white/[0.08]' : 'bg-white ring-1 ring-hp-text/[0.07] hover:shadow-xl hover:ring-transparent'}`}>
+    <div key={i} className={`hp-reveal hp-spot hp-tilt group relative p-7 rounded-hp-card overflow-hidden ${dark ? 'bg-white/5 ring-1 ring-white/10 hover:bg-white/[0.08]' : 'bg-white ring-1 ring-hp-text/[0.07] hover:shadow-[0_28px_60px_-28px_rgba(16,38,56,0.45)] hover:ring-transparent'}`}>
+      {!x.stat && <span aria-hidden className={`absolute right-6 top-5 hp-heading font-semibold leading-none select-none pointer-events-none transition-colors duration-500 ${dark ? 'text-white/10 group-hover:text-hp-gold/60' : 'text-hp-primary/[0.12] group-hover:text-hp-gold/70'}`} style={{ fontSize: '2.75rem' }}>{String(i + 1).padStart(2, '0')}</span>}
       <div className="flex items-start justify-between gap-4 mb-5">
-        <span className={`grid place-items-center w-12 h-12 rounded-xl ${dark ? 'bg-hp-gold/15 text-hp-gold' : 'bg-hp-primary text-white'}`}>
+        <span className={`grid place-items-center w-12 h-12 rounded-xl ${dark ? 'bg-hp-gold/15 text-hp-gold' : 'hp-chip text-white'}`}>
           <Icon name={x.icon} size={22} strokeWidth={1.6} />
         </span>
         {x.stat && (
@@ -431,18 +440,22 @@ export function Emirates({ s }: { s: HomeSection }) {
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             {items.map((x: any, i: number) => {
               const img = mediaUrl(x.image);
+              const last = i === items.length - 1 && i > 0;
+              // Cells used counting the double-width first tile; stretch the last tile over any leftover.
+              const restSm = (items.length + 1) % 3, restXs = (items.length - 1) % 2;
+              const fill = last ? `${restXs ? 'col-span-2' : ''} ${restSm === 2 ? 'sm:col-span-2' : restSm === 1 ? 'sm:col-span-3' : 'sm:col-span-1'}` : '';
               return (
-                <div key={i} className={`hp-reveal group relative overflow-hidden rounded-hp-card p-5 min-h-[132px] flex flex-col justify-end transition-all duration-300 ${
-                  i === 0 ? 'sm:col-span-2 sm:min-h-[170px]' : ''} ${dark ? 'bg-white/[0.04] ring-1 ring-white/10 hover:ring-hp-gold/60' : 'bg-white ring-1 ring-hp-text/[0.07] hover:shadow-xl'}`}
-                  style={{ transitionDelay: `${i * 60}ms` }}>
+                <div key={i} className={`hp-reveal group relative overflow-hidden rounded-hp-card p-5 ${img ? 'min-h-[150px] sm:min-h-[160px]' : 'min-h-[132px]'} flex flex-col justify-end transition-all duration-300 hover:-translate-y-1 ${
+                  i === 0 ? 'col-span-2 sm:min-h-[200px]' : fill} ${dark ? 'bg-white/[0.04] ring-1 ring-white/10 hover:ring-hp-gold/60' : 'bg-white ring-1 ring-hp-text/[0.07] shadow-[0_14px_40px_-24px_rgba(8,21,32,0.45)] hover:shadow-xl'}`}>
                   {img && (
                     <>
                       <img src={img} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-105" />
-                      <div className="absolute inset-0 bg-gradient-to-t from-hp-ink/90 via-hp-ink/40 to-transparent" />
+                      <div className="absolute inset-0 bg-gradient-to-t from-hp-ink/85 via-hp-ink/25 to-transparent" />
+                      <div className="absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-hp-ink/45 to-transparent" />
                     </>
                   )}
                   {x.nameArabic && (
-                    <p dir="rtl" lang="ar" className={`hp-arabic absolute top-4 right-5 text-2xl font-bold ${img ? 'text-white/30' : dark ? 'text-hp-gold/30' : 'text-hp-primary/15'} transition-colors group-hover:text-hp-gold/70`}>
+                    <p dir="rtl" lang="ar" className={`hp-arabic absolute top-4 right-5 text-2xl font-bold ${img ? 'text-white/80 drop-shadow' : dark ? 'text-hp-gold/30' : 'text-hp-primary/15'} transition-colors group-hover:text-hp-gold`}>
                       {x.nameArabic}
                     </p>
                   )}
@@ -542,15 +555,16 @@ export function Awards({ s }: { s: HomeSection }) {
 export function Leadership({ s }: { s: HomeSection }) {
   const tone = sectionTone(s);
   const dark = tone === 'dark';
-  const image = mediaUrl(s.image);
+  const [failed, setFailed] = useState(false);
+  const image = failed ? '' : mediaUrl(s.image);
   return (
     <Section s={s}>
       <Container className="grid lg:grid-cols-[0.8fr_1.2fr] gap-12 lg:gap-20 items-center">
-        <div className="hp-reveal relative max-w-sm mx-auto lg:max-w-none w-full">
+        <div className="hp-reveal-left relative max-w-sm mx-auto lg:max-w-none w-full">
           <div aria-hidden className="absolute -inset-3 -translate-x-4 translate-y-4 rounded-[calc(var(--hp-radius-card)*1.5)] border-2 border-hp-gold/50" />
           <div className="relative aspect-[4/5] rounded-[calc(var(--hp-radius-card)*1.5)] overflow-hidden bg-hp-ink">
             {image
-              ? <img src={image} alt={s.name || ''} loading="lazy" className="w-full h-full object-cover" />
+              ? <img src={image} alt={s.name || ''} loading="lazy" onError={() => setFailed(true)} className="w-full h-full object-cover transition-transform duration-[1.2s] hover:scale-105" />
               : (
                 <div className="absolute inset-0 grid place-items-center" style={{ background: 'linear-gradient(150deg, rgb(var(--hp-primary-dark)), rgb(var(--hp-ink)))' }}>
                   <div aria-hidden className="absolute inset-0 hp-pattern opacity-[0.08]" />
@@ -608,9 +622,9 @@ export function CvUpload({ s }: { s: HomeSection }) {
           ) : null}
           <ol className="grid sm:grid-cols-2 gap-4">
             {steps.map((x: any, i: number) => (
-              <li key={i} className={`relative p-6 rounded-hp-card ${dark ? 'bg-white/5 ring-1 ring-white/10' : 'bg-white ring-1 ring-hp-text/[0.07] shadow-sm'}`}>
+              <li key={i} className={`hp-spot hp-tilt group relative p-6 rounded-hp-card ${dark ? 'bg-white/5 ring-1 ring-white/10' : 'bg-white ring-1 ring-hp-text/[0.07] shadow-sm hover:shadow-[0_24px_50px_-26px_rgba(16,38,56,0.45)]'}`}>
                 <span className="absolute top-5 right-5 hp-heading text-3xl font-semibold text-hp-gold/30">{String(i + 1).padStart(2, '0')}</span>
-                <span className={`grid place-items-center w-11 h-11 rounded-xl mb-4 ${dark ? 'bg-hp-gold/15 text-hp-gold' : 'bg-hp-primary/10 text-hp-primary'}`}><Icon name={x.icon} size={20} /></span>
+                <span className={`grid place-items-center w-11 h-11 rounded-xl mb-4 transition-colors duration-300 ${dark ? 'bg-hp-gold/15 text-hp-gold' : 'bg-hp-primary/10 text-hp-primary group-hover:bg-hp-primary group-hover:text-white'}`}><Icon name={x.icon} size={20} /></span>
                 <p className={`text-sm font-bold ${dark ? 'text-white' : 'text-hp-text'}`}>{x.title}</p>
                 {x.description && <p className={`text-xs mt-1 leading-relaxed ${dark ? 'text-white/55' : 'text-hp-muted'}`}>{x.description}</p>}
               </li>
@@ -688,16 +702,17 @@ export function Cta({ s }: { s: HomeSection }) {
     <Section s={s}>
       <Container>
         <div className="grid md:grid-cols-2 gap-5">
-          <div className="hp-reveal relative overflow-hidden rounded-[calc(var(--hp-radius-card)*1.4)] bg-white p-8 md:p-12">
-            <div aria-hidden className="absolute -right-10 -bottom-10 w-48 h-48 rounded-full bg-hp-sand" />
+          <div className="hp-reveal-left group relative overflow-hidden rounded-[calc(var(--hp-radius-card)*1.4)] bg-white p-8 md:p-12 ring-1 ring-hp-text/[0.06] shadow-[0_30px_70px_-40px_rgba(8,21,32,0.45)] transition-transform duration-500 hover:-translate-y-1">
+            <div aria-hidden className="absolute -right-10 -bottom-10 w-48 h-48 rounded-full bg-hp-sand transition-transform duration-700 group-hover:scale-125" />
             <div className="relative">
               <p className="text-xs font-bold uppercase tracking-[0.2em] text-hp-primary mb-4">{s.employerEyebrow}</p>
               <h3 className="hp-heading text-2xl md:text-[2rem] leading-tight font-semibold text-hp-text mb-4">{s.employerTitle}</h3>
               <p className="text-hp-muted text-sm leading-relaxed mb-8 max-w-md">{s.employerText}</p>
-              <HpButton href={s.employerCtaHref} label={s.employerCtaLabel} variant="dark" />
+              <HpButton href={s.employerCtaHref} label={s.employerCtaLabel} variant="dark" className="hp-shine" />
             </div>
           </div>
-          <div className="hp-reveal relative overflow-hidden rounded-[calc(var(--hp-radius-card)*1.4)] p-8 md:p-12 text-white" style={{ background: 'linear-gradient(140deg, rgb(var(--hp-primary)), rgb(var(--hp-primary-dark)))' }}>
+          <div className="hp-reveal-right group relative overflow-hidden rounded-[calc(var(--hp-radius-card)*1.4)] p-8 md:p-12 text-white shadow-[0_30px_70px_-35px_rgba(8,21,32,0.6)] transition-transform duration-500 hover:-translate-y-1" style={{ background: 'linear-gradient(140deg, rgb(var(--hp-primary)), rgb(var(--hp-primary-dark)))' }}>
+            <div aria-hidden className="absolute -right-16 -top-16 w-56 h-56 rounded-full bg-hp-gold/20 blur-2xl transition-transform duration-700 group-hover:scale-125" />
             <div aria-hidden className="absolute inset-0 hp-pattern opacity-[0.08]" />
             <div className="relative">
               <p className="text-xs font-bold uppercase tracking-[0.2em] text-hp-gold mb-4">{s.seekerEyebrow}</p>

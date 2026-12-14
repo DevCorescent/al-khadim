@@ -1,8 +1,10 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import api from '@/lib/api';
+import { useCan } from '@/lib/auth';
+import { CardGridSkeleton, LoadingOverlay, StatSkeleton, TableSkeleton } from '@/components/ui/Loaders';
 import ClientFormModal, { CLIENT_FORM_FIELDS } from '@/components/admin/crm/ClientFormModal';
 import toast from 'react-hot-toast';
 import {
@@ -14,6 +16,11 @@ import { useAuth } from '@/lib/auth';
 import { useIndustries } from '@/lib/taxonomy';
 import ExportMenu from '@/components/admin/ExportMenu';
 import ImportCSVModal from '@/components/admin/ImportCSVModal';
+import RowActionsMenu from '@/components/ui/RowActionsMenu';
+import { useCurrency } from '@/lib/useSettings';
+import {
+  LIFECYCLE, LIFECYCLE_LABELS, LifecycleBadge, RATINGS, RatingBadge, ScoreChip, fmtCompact, useCrmUsers,
+} from '@/components/admin/crm/crmMeta';
 
 const EXPORT_COLUMNS = [
   { key: 'companyName',   label: 'Company Name' },
@@ -25,6 +32,12 @@ const EXPORT_COLUMNS = [
   { key: 'industry',      label: 'Industry', exportValue: (r: any) => r.industryRef?.name || r.industry || '' },
   { key: '_count',        label: 'Jobs', exportValue: (r: any) => r._count?.jobs || 0 },
   { key: 'totalRevenue',  label: 'Total Revenue' },
+  { key: 'owner',         label: 'Owner', exportValue: (r: any) => r.owner?.name || '' },
+  { key: 'lifecycleStage', label: 'Lifecycle' },
+  { key: 'rating',        label: 'Rating' },
+  { key: 'leadScore',     label: 'Lead Score' },
+  { key: 'outstanding',   label: 'Outstanding', exportValue: (r: any) => r.outstanding ?? '' },
+  { key: 'creditLimit',   label: 'Credit Limit', exportValue: (r: any) => r.creditLimit ?? '' },
   { key: 'isActive',      label: 'Status', exportValue: (r: any) => r.isActive ? 'Active' : 'Inactive' },
   { key: 'status',        label: 'Approval' },
 ];
@@ -134,6 +147,7 @@ function DocumentStatus({ docs, onOpen }: { docs: any; onOpen: () => void }) {
 }
 
 function ClientCard({ client, onEdit, onDelete, onView }: any) {
+  const cur = useCurrency();
   const totalRevenue = client.totalRevenue || 0;
   const paidRevenue  = client.paidRevenue  || 0;
 
@@ -156,6 +170,8 @@ function ClientCard({ client, onEdit, onDelete, onView }: any) {
           </div>
           <div className="flex flex-col items-end gap-1">
             <ClientStatusBadge status={client.status} />
+            <LifecycleBadge stage={client.lifecycleStage} />
+            <RatingBadge rating={client.rating} />
             <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
               client.isActive ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-400'
             }`}>
@@ -170,7 +186,18 @@ function ClientCard({ client, onEdit, onDelete, onView }: any) {
           <p className="flex items-center gap-1.5 text-xs text-gray-400"><Mail size={11} className="text-gray-300" /> {client.email}</p>
           <p className="flex items-center gap-1.5 text-xs text-gray-400"><Phone size={11} className="text-gray-300" /> {client.phone}</p>
           {client.city && <p className="flex items-center gap-1.5 text-xs text-gray-400"><MapPin size={11} className="text-gray-300" /> {client.city}{client.country ? `, ${client.country}` : ''}</p>}
+          <p className="flex items-center justify-between gap-1.5 text-xs text-gray-400 pt-1">
+            <span>Owner: <span className="font-semibold text-gray-600">{client.owner?.name || 'Unassigned'}</span></span>
+            <span className="flex items-center gap-1">Score <ScoreChip score={client.leadScore} label="Lead score" /></span>
+          </p>
         </div>
+
+        {client.outstanding > 0 && (
+          <div className={`mb-3 flex items-center justify-between rounded-xl px-2.5 py-1.5 text-[11px] font-semibold ${client.overCreditLimit ? 'bg-red-50 text-red-600' : 'bg-gray-50 text-gray-600'}`}>
+            <span className="flex items-center gap-1">{client.overCreditLimit && <AlertTriangle size={11} />} Outstanding</span>
+            <span>{cur} {fmtCompact(client.outstanding)}{client.creditLimit ? ` / ${fmtCompact(client.creditLimit)}` : ''}</span>
+          </div>
+        )}
 
         {/* Metrics */}
         <div className="grid grid-cols-3 gap-2 mb-4 pt-3 border-t border-gray-50">
@@ -209,50 +236,92 @@ function ClientCard({ client, onEdit, onDelete, onView }: any) {
             className="flex-1 flex items-center justify-center gap-1.5 text-xs font-bold bg-primary-400 text-white py-2 rounded-xl hover:bg-primary-500 transition-colors">
             <Eye size={12} /> View Details
           </button>
-          <button onClick={() => onEdit(client)}
+          {onEdit && <button onClick={() => onEdit(client)}
             className="w-8 h-8 flex items-center justify-center rounded-xl border border-gray-200 text-gray-400 hover:text-blue-500 hover:border-blue-200 hover:bg-blue-50 transition-colors">
             <Pencil size={13} />
-          </button>
-          <button onClick={() => onDelete(client.id)}
+          </button>}
+          {onDelete && <button onClick={() => onDelete(client.id)}
             className="w-8 h-8 flex items-center justify-center rounded-xl border border-gray-200 text-gray-400 hover:text-red-500 hover:border-red-200 hover:bg-red-50 transition-colors">
             <Trash2 size={13} />
-          </button>
+          </button>}
         </div>
       </div>
     </div>
   );
 }
 
-function ClientRow({ client, onEdit, onDelete, onView, showDocs }: any) {
+function ClientRow({ client, onEdit, onDelete, onView, showDocs, showMoney }: any) {
+  const cur = useCurrency();
   const totalRevenue = client.totalRevenue || 0;
   const paidRevenue  = client.paidRevenue  || 0;
+  const industry = client.industryRef?.name || client.industry;
+  const contactLine = [client.contactPerson, client.email, client.phone].filter(Boolean).join(' · ');
   return (
-    <tr className="hover:bg-gray-50 transition-colors border-b border-gray-50">
-      <td className="px-4 py-3">
-        <div className="flex items-center gap-3">
+    <tr className="hover:bg-gray-50 transition-colors border-b border-gray-50 align-top">
+      <td className="px-3 py-3 max-w-0 w-full">
+        <div className="flex items-start gap-3 min-w-0">
           <div className="w-8 h-8 rounded-lg bg-primary-50 border border-primary-100 flex items-center justify-center shrink-0">
             <span className="text-primary-600 font-bold text-sm">{client.companyName[0]}</span>
           </div>
-          <div>
-            <p className="font-bold text-gray-800 text-sm">{client.companyName}</p>
-            {(client.industryRef?.name || client.industry) && <p className="text-[10px] text-gray-400">{client.industryRef?.name || client.industry}</p>}
+          <div className="min-w-0">
+            <button onClick={() => onView(client.id)} className="block max-w-full font-bold text-gray-800 text-sm truncate hover:text-primary-500 text-left" title={client.companyName}>{client.companyName}</button>
+            {(industry || client.city) && (
+              <p className="text-[10px] text-gray-400 truncate">{[industry, client.city].filter(Boolean).join(' · ')}</p>
+            )}
+            {contactLine && <p className="xl:hidden text-[11px] text-gray-500 truncate" title={contactLine}>{contactLine}</p>}
+            <p className="lg:hidden text-[11px] text-gray-400 truncate">
+              {client._count?.jobs || 0} jobs · <span className="text-indigo-600 font-semibold">{totalRevenue > 0 ? `${cur} ${(totalRevenue/1000).toFixed(0)}k` : '—'}</span>
+            </p>
+            {showMoney && client.outstanding > 0 && (
+              <p className={`xl:hidden text-[11px] font-semibold truncate ${client.overCreditLimit || client.overdueBalance > 0 ? 'text-red-500' : 'text-gray-500'}`}>
+                Outstanding {cur} {fmtCompact(client.outstanding)}
+                {client.overCreditLimit ? ` · over limit (${fmtCompact(client.creditLimit)})` : client.overdueBalance > 0 ? ` · ${cur} ${fmtCompact(client.overdueBalance)} overdue` : ''}
+              </p>
+            )}
           </div>
         </div>
       </td>
-      <td className="px-4 py-3 text-sm text-gray-600">{client.contactPerson}</td>
-      <td className="px-4 py-3 text-xs text-gray-400">{client.email}</td>
-      <td className="px-4 py-3 text-xs text-gray-400">{client.phone}</td>
-      <td className="px-4 py-3 text-xs text-gray-400">{client.city || '—'}</td>
-      <td className="px-4 py-3 text-center text-sm font-semibold text-gray-700">{client._count?.jobs || 0}</td>
-      <td className="px-4 py-3 text-sm font-semibold text-indigo-600">
-        {totalRevenue > 0 ? `AED ${(totalRevenue/1000).toFixed(0)}k` : '—'}
+      <td className="hidden xl:table-cell px-3 py-3">
+        <div className="w-44 2xl:w-52 min-w-0">
+          <p className="text-sm text-gray-600 truncate" title={client.contactPerson}>{client.contactPerson}</p>
+          <p className="text-xs text-gray-400 truncate" title={client.email}>{client.email}</p>
+          <p className="text-xs text-gray-400 truncate">{client.phone}</p>
+        </div>
       </td>
+      <td className="hidden lg:table-cell px-3 py-3 whitespace-nowrap tabular-nums">
+        <p className="text-sm font-semibold text-indigo-600">{totalRevenue > 0 ? `${cur} ${(totalRevenue/1000).toFixed(0)}k` : '—'}</p>
+        <p className="text-[10px] text-gray-400">{client._count?.jobs || 0} jobs</p>
+      </td>
+      <td className="hidden 2xl:table-cell px-3 py-3 text-xs text-gray-600 whitespace-nowrap">{client.owner?.name || <span className="text-gray-300">—</span>}</td>
+      <td className="px-3 py-3">
+        <div className="flex flex-col items-start gap-1 whitespace-nowrap">
+          <LifecycleBadge stage={client.lifecycleStage} />
+          <RatingBadge rating={client.rating} />
+          <ScoreChip score={client.leadScore} label="Lead score" />
+          <span className="2xl:hidden text-[10px] text-gray-400 max-w-[8rem] truncate">{client.owner?.name || 'Unassigned'}</span>
+        </div>
+      </td>
+      {showMoney && (
+        <td className="hidden xl:table-cell px-3 py-3 whitespace-nowrap tabular-nums">
+          {client.outstanding > 0 ? (
+            <div>
+              <p className={`text-sm font-semibold ${client.overCreditLimit ? 'text-red-600' : 'text-gray-700'}`}>{cur} {fmtCompact(client.outstanding)}</p>
+              {client.overCreditLimit && (
+                <p className="text-[10px] font-bold text-red-500 flex items-center gap-0.5"><AlertTriangle size={9} /> Over limit ({fmtCompact(client.creditLimit)})</p>
+              )}
+              {!client.overCreditLimit && client.overdueBalance > 0 && (
+                <p className="text-[10px] font-semibold text-red-500">{cur} {fmtCompact(client.overdueBalance)} overdue</p>
+              )}
+            </div>
+          ) : <span className="text-[11px] text-gray-300">—</span>}
+        </td>
+      )}
       {showDocs && (
-        <td className="px-4 py-3">
+        <td className="hidden 2xl:table-cell px-3 py-3">
           {isVerified(client.documents) ? (
-            <span className="text-[11px] font-semibold text-emerald-700">All {client.documents.total} approved</span>
+            <span className="text-[11px] font-semibold text-emerald-700 whitespace-nowrap">All {client.documents.total} approved</span>
           ) : client.documents ? (
-            <button onClick={() => onView(client.id, 'Documents')} className="text-left space-y-1" title="Open this client's documents">
+            <button onClick={() => onView(client.id, 'Documents')} className="text-left space-y-1 w-36" title="Open this client's documents">
               <p className="text-[11px] font-semibold text-gray-600">
                 {client.documents.uploaded + client.documents.approved}/{client.documents.total} uploaded
               </p>
@@ -261,8 +330,8 @@ function ClientRow({ client, onEdit, onDelete, onView, showDocs }: any) {
           ) : <span className="text-[11px] text-gray-300">—</span>}
         </td>
       )}
-      <td className="px-4 py-3">
-        <div className="flex flex-col items-start gap-1">
+      <td className="px-3 py-3">
+        <div className="flex flex-col items-start gap-1 whitespace-nowrap">
           <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
             client.isActive ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-400'
           }`}>
@@ -270,16 +339,24 @@ function ClientRow({ client, onEdit, onDelete, onView, showDocs }: any) {
           </span>
           <ClientStatusBadge status={client.status} />
           <VerifiedBadge docs={client.documents} />
+          {showDocs && client.documents && !isVerified(client.documents) && (
+            <button onClick={() => onView(client.id, 'Documents')} className="2xl:hidden text-left text-[10px] font-semibold text-gray-500 hover:text-primary-500" title="Open this client's documents">
+              <FileText size={9} className="inline -mt-0.5" /> {client.documents.uploaded + client.documents.approved}/{client.documents.total} docs
+              {client.documents.overdue > 0 && <span className="text-red-600"> · {client.documents.overdue} overdue</span>}
+            </button>
+          )}
         </div>
       </td>
-      <td className="px-4 py-3">
-        <div className="flex items-center gap-1.5">
+      <td className="px-3 py-3">
+        <div className="flex items-center justify-end gap-0.5">
           <button onClick={() => onView(client.id)}
-            className="flex items-center gap-1 text-[11px] font-bold text-primary-500 hover:underline">
+            className="flex items-center gap-1 text-[11px] font-bold text-primary-500 hover:underline px-1">
             <Eye size={11} /> View
           </button>
-          <button onClick={() => onEdit(client)} className="p-1.5 hover:bg-blue-50 rounded-lg text-blue-500 transition-colors"><Pencil size={12} /></button>
-          <button onClick={() => onDelete(client.id)} className="p-1.5 hover:bg-red-50 rounded-lg text-red-400 transition-colors"><Trash2 size={12} /></button>
+          {(onEdit || onDelete) && <RowActionsMenu actions={[
+            ...(onEdit ? [{ label: 'Edit', icon: <Pencil size={14} />, onClick: () => onEdit(client) }] : []),
+            ...(onDelete ? [{ label: 'Delete', icon: <Trash2 size={14} />, danger: true, onClick: () => onDelete(client.id) }] : []),
+          ]} />}
         </div>
       </td>
     </tr>
@@ -288,6 +365,8 @@ function ClientRow({ client, onEdit, onDelete, onView, showDocs }: any) {
 
 
 export default function ClientsPage() {
+  const cur = useCurrency();
+  const can = useCan();
   const qc     = useQueryClient();
   const router = useRouter();
   const [search,       setSearch]       = useState('');
@@ -295,9 +374,22 @@ export default function ClientsPage() {
   const [activeFilter, setActiveFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [docsFilter,   setDocsFilter]   = useState('');
+  const [ownerFilter,  setOwnerFilter]  = useState('');
+  const [lifecycle,    setLifecycle]    = useState('');
+  const [ratingFilter, setRatingFilter] = useState('');
+  const [sort,         setSort]         = useState('');
+  const { data: crmUsers = [] } = useCrmUsers();
+  const meId = useAuth(s => s.user?.id);
   const isSuperAdmin = useAuth(s => s.user?.role) === 'SUPER_ADMIN';
   const [page,         setPage]         = useState(1);
   const [modal,        setModal]        = useState(false);
+  // Deep link from dashboard quick actions: ?new=1 opens the create form.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('new') === '1') {
+      setModal(true);
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  }, []);
   const [editing,      setEditing]      = useState<any>(null);
   const [viewMode,     setViewMode]     = useState<'grid' | 'list'>('grid');
   const [importOpen,   setImportOpen]   = useState(false);
@@ -313,19 +405,29 @@ export default function ClientsPage() {
     setModal(true);
   }
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['clients', page, search, industryId, activeFilter, statusFilter, docsFilter],
-    queryFn: () => {
-      const params = new URLSearchParams({ page: String(page), limit: '20' });
-      if (search)       params.set('search', search);
-      if (industryId)   params.set('industryId', industryId);
-      if (activeFilter) params.set('isActive', activeFilter);
-      if (statusFilter) params.set('status', statusFilter);
-      if (docsFilter)   params.set('docs', docsFilter);
-      return api.get(`/clients?${params}`).then(r => r.data);
-    },
+  const { data, isLoading, isFetching, isPlaceholderData } = useQuery({
+    queryKey: ['clients', page, search, industryId, activeFilter, statusFilter, docsFilter, ownerFilter, lifecycle, ratingFilter, sort],
+    queryFn: () => api.get(`/clients?${clientParams(page, 20)}`).then(r => r.data),
     staleTime: 0,
+    placeholderData: keepPreviousData,
   });
+
+  /** Query string for the current filters (shared by the list and the export). */
+  function clientParams(pageNo: number, limit: number) {
+    const params = new URLSearchParams({ page: String(pageNo), limit: String(limit) });
+    if (search)       params.set('search', search);
+    if (industryId)   params.set('industryId', industryId);
+    if (activeFilter) params.set('isActive', activeFilter);
+    if (statusFilter) params.set('status', statusFilter);
+    if (docsFilter)   params.set('docs', docsFilter);
+    if (ownerFilter)  params.set('ownerId', ownerFilter === 'me' ? (meId || '') : ownerFilter);
+    if (lifecycle)    params.set('lifecycleStage', lifecycle);
+    if (ratingFilter) params.set('rating', ratingFilter);
+    if (sort)         params.set('sort', sort);
+    return params.toString();
+  }
+  // Export every client matching the filters, not just the 20 on screen.
+  const fetchAllClients = () => api.get(`/clients?${clientParams(1, 500)}`).then(r => r.data?.data || []);
 
   const clients   = data?.data || [];
   const total     = data?.total || 0;
@@ -333,6 +435,7 @@ export default function ClientsPage() {
   const totalRev  = clients.reduce((s: number, c: any) => s + (c.totalRevenue || 0), 0);
   const openJobs  = clients.reduce((s: number, c: any) => s + (c.openJobs || 0), 0);
   const docTotals = data?.documentTotals;
+  const showMoney = clients.some((c: any) => c.outstanding !== undefined);
 
   // Alert the Super Admin once per visit about documents companies still owe or that need review.
   const alerted = useRef(false);
@@ -380,32 +483,37 @@ export default function ClientsPage() {
           <h1 className="text-2xl font-bold text-gray-900">Clients</h1>
           <p className="text-sm text-gray-400 mt-0.5">{total} total client{total !== 1 ? 's' : ''}</p>
         </div>
-        <div className="flex items-center gap-2">
-          <ExportMenu columns={EXPORT_COLUMNS} data={clients} filename="clients" title="Clients" disabled={isLoading} />
-          <button onClick={() => setImportOpen(true)} title="Import"
+        <div className="flex items-center gap-2" data-tour="crm-clients-actions">
+          <ExportMenu columns={EXPORT_COLUMNS} data={clients} fetchAll={fetchAllClients} filename="clients" title="Clients" disabled={isLoading} />
+          {can('clients', 'create') && <button onClick={() => setImportOpen(true)} title="Import" data-tour="crm-clients-import"
             className="p-2.5 border border-gray-200 rounded-xl hover:bg-gray-50 transition-colors">
             <Upload size={15} className="text-gray-600" />
-          </button>
-          <button
+          </button>}
+          {can('clients', 'create') && <button
+            data-tour="crm-clients-add"
             onClick={openAdd}
             className="flex items-center gap-2 bg-primary-400 hover:bg-primary-500 text-white font-bold text-sm px-4 py-2.5 rounded-xl transition-colors shadow-sm shadow-primary-400/30"
           >
             <Plus size={15} /> Add Client
-          </button>
+          </button>}
         </div>
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
-        <StatCard label="Total Clients"  value={total}                                                          icon={Building2}    color="#6366f1" />
-        <StatCard label="Active"         value={active}                                                         icon={CheckCircle2} color="#10b981" />
-        <StatCard label="Total Revenue"  value={totalRev > 0 ? `AED ${(totalRev/1000).toFixed(0)}k` : 'AED 0'} icon={DollarSign}   color="#f59e0b" />
-        <StatCard label="Open Jobs"      value={openJobs}                                                       icon={Briefcase}    color="#3b82f6" />
+      {isLoading ? (
+        <div data-tour="crm-clients-stats"><StatSkeleton className="sm:grid-cols-4 gap-4 mb-6" /></div>
+      ) : (
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6" data-tour="crm-clients-stats">
+        <StatCard label="Total Clients"  value={total}                                                          icon={Building2}    color="#102638" />
+        <StatCard label="Active"         value={active}                                                         icon={CheckCircle2} color="#1F8A57" />
+        <StatCard label="Total Revenue"  value={totalRev > 0 ? `${cur} ${(totalRev/1000).toFixed(0)}k` : `${cur} 0`} icon={DollarSign}   color="#C3A16A" />
+        <StatCard label="Open Jobs"      value={openJobs}                                                       icon={Briefcase}    color="#5F7891" />
       </div>
+      )}
 
       {/* Toolbar */}
-      <div className="flex flex-col sm:flex-row gap-3 mb-5">
-        <div className="relative flex-1 max-w-xs">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3 mb-5" data-tour="crm-clients-filters">
+        <div className="relative flex-1 max-w-xs" data-tour="crm-clients-search">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
           <input
             value={search} onChange={e => { setSearch(e.target.value); setPage(1); }}
@@ -431,6 +539,29 @@ export default function ClientsPage() {
           <option value="APPROVED">Approved</option>
           <option value="REJECTED">Rejected</option>
         </select>
+        <select value={ownerFilter} onChange={e => { setOwnerFilter(e.target.value); setPage(1); }}
+          className="text-sm border border-gray-200 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-400/30">
+          <option value="">All Owners</option>
+          <option value="me">My accounts</option>
+          <option value="none">Unassigned</option>
+          {crmUsers.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+        </select>
+        <select value={lifecycle} onChange={e => { setLifecycle(e.target.value); setPage(1); }}
+          className="text-sm border border-gray-200 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-400/30">
+          <option value="">All Lifecycle</option>
+          {LIFECYCLE.map(l => <option key={l} value={l}>{LIFECYCLE_LABELS[l]}</option>)}
+        </select>
+        <select value={ratingFilter} onChange={e => { setRatingFilter(e.target.value); setPage(1); }}
+          className="text-sm border border-gray-200 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-400/30">
+          <option value="">All Ratings</option>
+          {RATINGS.map(r => <option key={r} value={r}>{r.charAt(0) + r.slice(1).toLowerCase()}</option>)}
+        </select>
+        <select value={sort} onChange={e => { setSort(e.target.value); setPage(1); }}
+          className="text-sm border border-gray-200 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-400/30">
+          <option value="">Newest first</option>
+          <option value="leadScore">Lead score</option>
+          <option value="name">Name A–Z</option>
+        </select>
         {isSuperAdmin && (
           <select value={docsFilter} onChange={e => { setDocsFilter(e.target.value); setPage(1); }}
             className="text-sm border border-gray-200 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-400/30">
@@ -441,7 +572,7 @@ export default function ClientsPage() {
             <option value="complete">All documents approved</option>
           </select>
         )}
-        <div className="flex items-center border border-gray-200 rounded-xl overflow-hidden ml-auto">
+        <div className="flex items-center border border-gray-200 rounded-xl overflow-hidden ml-auto" data-tour="crm-clients-view-toggle">
           <button onClick={() => setViewMode('grid')}
             className={`w-9 h-9 flex items-center justify-center transition-colors ${viewMode === 'grid' ? 'bg-primary-400 text-white' : 'text-gray-400 hover:bg-gray-50'}`}>
             <LayoutGrid size={14} />
@@ -454,34 +585,52 @@ export default function ClientsPage() {
       </div>
 
       {/* Content */}
+      <LoadingOverlay show={(isFetching && isPlaceholderData) || del.isPending} label={del.isPending ? 'Deleting…' : undefined}>
       {isLoading ? (
-        <div className="flex items-center justify-center h-48">
-          <div className="w-8 h-8 border-2 border-primary-200 border-t-primary-500 rounded-full animate-spin" />
+        <div data-tour="crm-clients-list">
+          {viewMode === 'grid'
+            ? <CardGridSkeleton count={6} className="lg:grid-cols-3" />
+            : <TableSkeleton rows={8} cols={8} />}
         </div>
       ) : clients.length === 0 ? (
-        <div className="text-center py-16 text-gray-400">
+        <div className="text-center py-16 text-gray-400" data-tour="crm-clients-list">
           <Building2 size={36} className="mx-auto mb-3 opacity-30" />
           <p className="font-semibold">No clients found</p>
           <p className="text-sm mt-1">Try adjusting filters or add a new client.</p>
         </div>
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4" data-tour="crm-clients-list">
           {clients.map((c: any) => (
             <ClientCard key={c.id} client={c}
               onView={(id: string, tab?: string) => router.push(`/admin/crm/clients/${id}${tab ? `?tab=${tab}` : ''}`)}
-              onEdit={openEdit}
-              onDelete={(id: string) => { if (confirm('Delete this client?')) del.mutate(id); }}
+              onEdit={can('clients', 'edit') ? openEdit : undefined}
+              onDelete={can('clients', 'delete') ? (id: string) => { if (confirm('Delete this client?')) del.mutate(id); } : undefined}
             />
           ))}
         </div>
       ) : (
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
+        <div data-tour="crm-clients-list">
+        <div className="md:hidden grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {clients.map((c: any) => (
+            <ClientCard key={c.id} client={c}
+              onView={(id: string, tab?: string) => router.push(`/admin/crm/clients/${id}${tab ? `?tab=${tab}` : ''}`)}
+              onEdit={can('clients', 'edit') ? openEdit : undefined}
+              onDelete={can('clients', 'delete') ? (id: string) => { if (confirm('Delete this client?')) del.mutate(id); } : undefined}
+            />
+          ))}
+        </div>
+        <div className="hidden md:block bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
             <table className="w-full text-sm">
               <thead className="bg-gray-50 border-b border-gray-100">
                 <tr>
-                  {['Company','Contact','Email','Phone','City','Jobs','Revenue', ...(docTotals ? ['Documents'] : []),'Status','Actions'].map(h => (
-                    <th key={h} className="text-left px-4 py-3 text-[11px] font-bold text-gray-400 uppercase tracking-wide">{h}</th>
+                  {([
+                    ['Company', ''], ['Contact', 'hidden xl:table-cell'], ['Revenue', 'hidden lg:table-cell'],
+                    ['Owner', 'hidden 2xl:table-cell'], ['Lifecycle', ''],
+                    ...(showMoney ? [['Outstanding', 'hidden xl:table-cell']] : []),
+                    ...(docTotals ? [['Documents', 'hidden 2xl:table-cell']] : []),
+                    ['Status', ''], ['Actions', 'text-right'],
+                  ] as [string, string][]).map(([h, cls]) => (
+                    <th key={h} className={`text-left px-3 py-3 text-[11px] font-bold text-gray-400 uppercase tracking-wide whitespace-nowrap ${cls}`}>{h}</th>
                   ))}
                 </tr>
               </thead>
@@ -490,15 +639,17 @@ export default function ClientsPage() {
                   <ClientRow key={c.id} client={c}
                     onView={(id: string, tab?: string) => router.push(`/admin/crm/clients/${id}${tab ? `?tab=${tab}` : ''}`)}
                     showDocs={!!docTotals}
-                    onEdit={openEdit}
-                    onDelete={(id: string) => { if (confirm('Delete this client?')) del.mutate(id); }}
+                    showMoney={showMoney}
+                    onEdit={can('clients', 'edit') ? openEdit : undefined}
+                    onDelete={can('clients', 'delete') ? (id: string) => { if (confirm('Delete this client?')) del.mutate(id); } : undefined}
                   />
                 ))}
               </tbody>
             </table>
-          </div>
+        </div>
         </div>
       )}
+      </LoadingOverlay>
 
       {/* Pagination */}
       {total > 20 && (

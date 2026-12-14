@@ -6,54 +6,21 @@ import { pagination, toDate, toNumber } from '../validate';
 import { parseUpload } from '../upload';
 import { deleteUpload } from '../storage';
 import { Prisma } from '@/generated/prisma/client';
-import { cleanDesign, formatInvoiceNumber, invoiceNumberRegex } from '@/lib/invoiceDesign';
+import { cleanDesign } from '@/lib/invoiceDesign';
+import { DOC_PREFIX, nextNumber, withUniqueRetry } from '../accounting/invoiceNumber';
+import { postBankTxn, postInvoice } from '../accounting/posting';
+import { syncSourceEntry } from '../accounting/ledger';
+import { ensureChartOfAccounts } from '../accounting/chart';
+import { EPS, emitInvoiceIssued, emitPaymentReceived, invoiceBalance, recordPayment, refreshInvoice } from '../accounting/receivables';
 
 /* ─── helpers ─────────────────────────────────────────────── */
 /** Interactive transactions do several round-trips; allow for a slow database. */
-const TX_OPTIONS = { maxWait: 10_000, timeout: 30_000 };
-const PREFIX: Record<string, string> = { INVOICE: 'INV', PROFORMA_INVOICE: 'PI', QUOTATION: 'QT' };
-const DOC_TYPES = Object.keys(PREFIX);
-const STATUSES = ['DRAFT', 'SENT', 'PAID', 'OVERDUE', 'CANCELLED', 'ACCEPTED', 'REJECTED'];
+const TX_OPTIONS = { maxWait: 10_000, timeout: 60_000 };
+const DOC_TYPES = Object.keys(DOC_PREFIX);
+const STATUSES = ['DRAFT', 'SENT', 'PARTIALLY_PAID', 'PAID', 'OVERDUE', 'CANCELLED', 'ACCEPTED', 'REJECTED'];
 const DISCOUNT_TYPES = ['FIXED', 'PERCENT'];
-/** Invoices that have been issued but not yet paid. */
-const OUTSTANDING_STATUSES = ['SENT', 'OVERDUE'];
-
-/**
- * Next free number for a doc type ("latest + 1"). `attempt` skips ahead when a
- * concurrent request grabbed the same number (see withUniqueRetry).
- */
-async function nextNumber(docType: string, attempt = 0, design?: any) {
-  const prefix = PREFIX[docType] || 'INV';
-  // A template's own pattern, e.g. "{SEQ:4}/{MM}/{FY}" → 0019/09/26-27.
-  const pattern = typeof design?.numberFormat === 'string' && design.numberFormat.trim();
-  if (pattern) {
-    const now = new Date();
-    const rows = await prisma.$queryRaw<{ seq: number | null }[]>`
-      SELECT MAX((regexp_match("invoiceNo", ${invoiceNumberRegex(pattern, now, prefix)}))[1]::bigint)::int AS seq
-      FROM invoices WHERE "invoiceNo" ~ ${invoiceNumberRegex(pattern, now, prefix)}`;
-    const last = Number(rows[0]?.seq) || 0;
-    const start = Math.max(1, Number(design.numberStart) || 1);
-    return formatInvoiceNumber(pattern, Math.max(last + 1, start) + attempt, now, prefix);
-  }
-  const yr     = new Date().getFullYear();
-  const last   = await prisma.invoice.findFirst({
-    where: { invoiceNo: { startsWith: `${prefix}-${yr}-` } },
-    orderBy: { createdAt: 'desc' },
-  });
-  const seq = (last ? parseInt(last.invoiceNo.split('-').pop() || '0') || 0 : 0) + 1 + attempt;
-  return `${prefix}-${yr}-${String(seq).padStart(4, '0')}`;
-}
-
-/** Retries `fn` when it hits a unique-constraint violation (two requests generated the same number). */
-async function withUniqueRetry<T>(fn: (attempt: number) => Promise<T>, attempts = 5): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await fn(attempt);
-    } catch (err: any) {
-      if (err?.code !== 'P2002' || attempt >= attempts - 1) throw err;
-    }
-  }
-}
+/** Invoices that have been issued but not yet (fully) paid. */
+const OUTSTANDING_STATUSES = ['SENT', 'OVERDUE', 'PARTIALLY_PAID'];
 
 function calcTotals(items: any[] = [], discountVal: any, discountType: any, taxRate: any) {
   const subtotal  = items.reduce((s, i) => s + (parseFloat(i.qty) * parseFloat(i.unitPrice)), 0);
@@ -138,27 +105,30 @@ export const stats = handler(async (req) => {
 
   const [all, byClient, byStatus, byType] = await Promise.all([
     prisma.invoice.findMany({ where }),
-    prisma.invoice.groupBy({ by: ['clientId'], where: { ...where, docType: 'INVOICE' }, _sum: { totalAmount: true }, orderBy: { _sum: { totalAmount: 'desc' } }, take: 10 }),
+    prisma.invoice.groupBy({ by: ['clientId'], where: { ...where, docType: 'INVOICE', status: { notIn: ['DRAFT', 'CANCELLED'] } }, _sum: { totalAmount: true }, orderBy: { _sum: { totalAmount: 'desc' } }, take: 10 }),
     prisma.invoice.groupBy({ by: ['status'], where: { ...where, docType: 'INVOICE' }, _sum: { totalAmount: true }, _count: true }),
     prisma.invoice.groupBy({ by: ['docType'], where, _sum: { totalAmount: true }, _count: true }),
   ]);
 
+  // Posted (issued) tax invoices only; amounts collected come from recorded payments.
   const invoices = all.filter((i) => i.docType === 'INVOICE');
-  const totalInvoiced   = invoices.reduce((s, i) => s + i.totalAmount, 0);
-  const totalPaid       = invoices.filter((i) => i.status === 'PAID').reduce((s, i) => s + i.totalAmount, 0);
-  const totalOverdue    = invoices.filter((i) => i.status === 'OVERDUE').reduce((s, i) => s + i.totalAmount, 0);
+  const issued = invoices.filter((i) => !['DRAFT', 'CANCELLED'].includes(i.status));
+  const totalInvoiced   = issued.reduce((s, i) => s + i.totalAmount, 0);
+  const totalPaid       = issued.reduce((s, i) => s + (i.amountPaid || 0), 0);
+  const totalCredited   = issued.reduce((s, i) => s + (i.amountCredited || 0), 0);
+  const totalOverdue    = issued.filter((i) => i.status === 'OVERDUE' || (i.dueDate && i.dueDate < new Date() && invoiceBalance(i) > EPS)).reduce((s, i) => s + Math.max(0, invoiceBalance(i)), 0);
   const totalDraft      = invoices.filter((i) => i.status === 'DRAFT').reduce((s, i) => s + i.totalAmount, 0);
-  const totalOutstanding = invoices.filter((i) => OUTSTANDING_STATUSES.includes(i.status)).reduce((s, i) => s + i.totalAmount, 0);
+  const totalOutstanding = issued.reduce((s, i) => s + Math.max(0, invoiceBalance(i)), 0);
 
   // Monthly aggregation
   const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   const monthly = months.map((m, idx) => {
-    const monthDocs = invoices.filter((i) => new Date(i.issueDate).getUTCMonth() === idx);
+    const monthDocs = issued.filter((i) => new Date(i.issueDate).getUTCMonth() === idx);
     return {
       month: m,
       invoiced: monthDocs.reduce((s, i) => s + i.totalAmount, 0),
-      paid:     monthDocs.filter((i) => i.status === 'PAID').reduce((s, i) => s + i.totalAmount, 0),
-      overdue:  monthDocs.filter((i) => i.status === 'OVERDUE').reduce((s, i) => s + i.totalAmount, 0),
+      paid:     monthDocs.reduce((s, i) => s + (i.amountPaid || 0), 0),
+      overdue:  monthDocs.filter((i) => i.status === 'OVERDUE').reduce((s, i) => s + Math.max(0, invoiceBalance(i)), 0),
     };
   });
 
@@ -169,7 +139,7 @@ export const stats = handler(async (req) => {
   const topClients = byClient.map((c) => ({ name: nameMap[c.clientId] || c.clientId, value: c._sum.totalAmount || 0 }));
 
   return json({
-    kpis: { totalInvoiced, totalPaid, totalOverdue, totalDraft, totalOutstanding,
+    kpis: { totalInvoiced, totalPaid, totalCredited, totalOverdue, totalDraft, totalOutstanding,
              collectionRate: totalInvoiced ? ((totalPaid / totalInvoiced) * 100).toFixed(1) : '0.0',
              totalDocuments: all.length, invoiceCount: invoices.length },
     monthly,
@@ -182,9 +152,27 @@ export const stats = handler(async (req) => {
 /* ─── GET /:id ────────────────────────────────────────────── */
 export const get = handler<{ id: string }>(async (req, { params }) => {
   await requirePermission(req, 'invoices', 'view');
-  const doc = await prisma.invoice.findUnique({ where: { id: params.id }, include: includeAll });
+  const doc = await prisma.invoice.findUnique({
+    where: { id: params.id },
+    include: {
+      ...includeAll,
+      payments: { orderBy: { date: 'asc' } },
+      creditNotes: { orderBy: { date: 'asc' } },
+    },
+  });
   if (!doc) return json({ error: 'Document not found' }, 404);
-  return json(doc);
+  const bankIds = Array.from(new Set(doc.payments.map((p) => p.bankAccountId).filter(Boolean))) as string[];
+  const banks = bankIds.length ? await prisma.bankAccount.findMany({ where: { id: { in: bankIds } }, select: { id: true, name: true } }) : [];
+  const bankName = Object.fromEntries(banks.map((b) => [b.id, b.name]));
+  const recurring = doc.recurringInvoiceId
+    ? await prisma.recurringInvoice.findUnique({ where: { id: doc.recurringInvoiceId }, select: { id: true, name: true } })
+    : await prisma.recurringInvoice.findFirst({ where: { sourceInvoiceId: doc.id }, select: { id: true, name: true } });
+  return json({
+    ...doc,
+    balanceDue: invoiceBalance(doc),
+    recurring,
+    payments: doc.payments.map((p) => ({ ...p, bankAccountName: p.bankAccountId ? bankName[p.bankAccountId] || null : null })),
+  });
 });
 
 /** Images that may be printed into invoice HTML: uploads, or the app's own brand assets. */
@@ -203,7 +191,7 @@ const NULLABLE_TEXT = [
 ];
 /** Text columns with a default: '' / null fall back to it. */
 const DEFAULTED_TEXT: Record<string, string> = {
-  status: 'DRAFT', currency: 'USD', taxLabel: 'VAT',
+  status: 'DRAFT', currency: 'AED', taxLabel: 'VAT', // currency: replaced by companyCurrency() at create
   template: 'classic', primaryColor: '#6366f1', accentColor: '#ffffff', fontFamily: 'helvetica',
   logoShape: 'rounded', tableStyle: 'striped', paymentMethod: 'BANK_TRANSFER',
 };
@@ -216,12 +204,14 @@ const toBool = (v: any) => v === true || v === 'true' || v === 1 || v === '1' ||
  * that were actually sent are returned (so a status-only update touches only
  * status); otherwise missing keys get their defaults (create).
  */
-function scalarFields(rest: any, partial = false) {
+function scalarFields(rest: any, partial = false, defaultCurrency = DEFAULTED_TEXT.currency) {
   const has = (k: string) => rest[k] !== undefined;
   const out: any = {};
   if (!partial || has('clientId')) out.clientId = rest.clientId;
   for (const k of NULLABLE_TEXT) if (!partial || has(k)) out[k] = rest[k] || null;
-  for (const [k, def] of Object.entries(DEFAULTED_TEXT)) if (!partial || has(k)) out[k] = rest[k] || def;
+  for (const [k, def] of Object.entries(DEFAULTED_TEXT)) {
+    if (!partial || has(k)) out[k] = rest[k] || (k === 'currency' ? defaultCurrency : def);
+  }
   for (const [k, def] of Object.entries(BOOLEANS)) if (!partial || has(k)) out[k] = has(k) && rest[k] !== null ? toBool(rest[k]) : def;
   if (!partial || has('watermarkOpacity')) {
     const n = toNumber(rest.watermarkOpacity, 'watermarkOpacity');
@@ -242,42 +232,84 @@ function scalarFields(rest: any, partial = false) {
   return out;
 }
 
+/**
+ * The company currency from Settings → General (SiteConfig `general.currency`), used
+ * when an invoice is saved without one; AED when it isn't set. Read only.
+ */
+async function companyCurrency(): Promise<string> {
+  try {
+    const row = await prisma.siteConfig.findUnique({ where: { key: 'general' }, select: { value: true } });
+    const c = String((row?.value as any)?.currency || '').trim().toUpperCase();
+    return /^[A-Z]{3}$/.test(c) ? c : 'AED';
+  } catch {
+    return 'AED';
+  }
+}
+
 /* ─── POST /  create ──────────────────────────────────────── */
 export const create = handler(async (req) => {
-  await requirePermission(req, 'invoices', 'create');
-  const { items = [], discountType = 'FIXED', discount = 0, taxRate = 0, docType = 'INVOICE', ...rest } = await body(req);
+  const user = await requirePermission(req, 'invoices', 'create');
+  const { items = [], discountType = 'FIXED', discount = 0, taxRate = 0, docType = 'INVOICE', accountId, ...rest } = await body(req);
   if (!rest.clientId) return json({ error: 'clientId is required' }, 400);
   checkEnum(docType, DOC_TYPES, 'docType');
   checkEnum(discountType, DISCOUNT_TYPES, 'discountType');
   const discountNum = toNumber(discount, 'discount') ?? 0;
   const taxRateNum  = toNumber(taxRate, 'taxRate') ?? 0;
   const lines       = normaliseItems(items);
-  const header      = scalarFields(rest);
+  const header      = scalarFields(rest, false, rest.currency ? undefined : await companyCurrency());
   const issueDate   = toDate(rest.issueDate, 'issueDate');
   const dueDate     = toDate(rest.dueDate, 'dueDate');
   const validUntil  = toDate(rest.validUntil, 'validUntil');
   const totals      = calcTotals(lines, discountNum, discountType, taxRateNum);
 
+  if (header.status === 'PARTIALLY_PAID') return json({ error: 'PARTIALLY_PAID is set automatically when a part payment is recorded' }, 400);
+  // A tax invoice created as PAID is issued, then a payment for the full amount is recorded.
+  const paidOnCreate = docType === 'INVOICE' && header.status === 'PAID';
+  if (paidOnCreate) header.status = 'SENT';
+  if (paidOnCreate && !(totals.totalAmount > EPS)) return json({ error: 'A zero-value invoice cannot be marked paid' }, 400);
+  if (accountId && paidOnCreate) {
+    const account = await prisma.bankAccount.findUnique({ where: { id: String(accountId) } });
+    if (!account) return json({ error: 'Account not found' }, 400);
+    if (!account.isActive) return json({ error: 'Account is inactive' }, 400);
+  }
+
   const client = await prisma.client.findUnique({ where: { id: rest.clientId }, select: { id: true } });
   if (!client) return json({ error: 'Client not found' }, 400);
+  if (docType === 'INVOICE') await ensureChartOfAccounts();
 
   try {
-    const doc = await withUniqueRetry(async (attempt) => prisma.invoice.create({
-      data: {
-        invoiceNo: await nextNumber(docType, attempt, rest.designOptions), docType,
-        ...header,
-        discountType, taxRate: taxRateNum,
-        issueDate:  issueDate || new Date(),
-        dueDate:    dueDate ?? null,
-        validUntil: validUntil ?? null,
-        ...(header.status === 'PAID' && { paidDate: new Date() }),
-        ...totals,
-        items: { create: lines },
-      } as any,
-      include: includeAll,
-    }));
+    const { doc, payment } = await withUniqueRetry(async (attempt) => prisma.$transaction(async (tx) => {
+      const created = await tx.invoice.create({
+        data: {
+          invoiceNo: await nextNumber(docType, attempt, rest.designOptions), docType,
+          ...header,
+          discountType, taxRate: taxRateNum,
+          issueDate:  issueDate || new Date(),
+          dueDate:    dueDate ?? null,
+          validUntil: validUntil ?? null,
+          ...(header.status === 'PAID' && { paidDate: new Date() }),
+          ...totals,
+          items: { create: lines },
+        } as any,
+      });
+      await postInvoice(created.id, { db: tx, userId: user.id });
+      let pay = null;
+      if (paidOnCreate) {
+        pay = await recordPayment(created.id, {
+          amount: created.totalAmount,
+          date: toDate(rest.paidDate, 'paidDate') || new Date(),
+          method: ['BANK_TRANSFER', 'CHEQUE', 'CASH', 'CARD', 'ONLINE', 'OTHER'].includes(created.paymentMethod) ? created.paymentMethod : 'OTHER',
+          reference: created.paymentRef,
+          bankAccountId: accountId ? String(accountId) : null,
+        }, user.id, { db: tx, emit: false });
+      }
+      return { doc: await tx.invoice.findUnique({ where: { id: created.id }, include: includeAll }), payment: pay };
+    }, TX_OPTIONS));
+    if (doc && doc.docType === 'INVOICE' && doc.status !== 'DRAFT' && doc.status !== 'CANCELLED') emitInvoiceIssued(doc);
+    if (doc && payment) emitPaymentReceived(payment, doc);
     return json(doc, 201);
   } catch (err: any) {
+    if (err instanceof HttpError) throw err;
     return json({ error: err.message }, 400);
   }
 });
@@ -290,7 +322,7 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
   if (!existing) return json({ error: 'Not found' }, 404);
 
   // Only the fields that were sent are updated (status-only saves from the list/detail pages).
-  const update: any = scalarFields(rest, true);
+  const update: any = scalarFields(rest, true, existing.currency || 'AED');
   if (rest.clientId !== undefined && !rest.clientId) return json({ error: 'clientId cannot be empty' }, 400);
   if (rest.docType !== undefined) {
     checkEnum(rest.docType, DOC_TYPES, 'docType');
@@ -305,8 +337,31 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
   const taxRateNum  = toNumber(taxRate, 'taxRate');
   const lines = items !== undefined ? normaliseItems(items) : undefined;
 
-  const becomesPaid = update.status === 'PAID' && !existing.paidDate;
-  if (becomesPaid && accountId) {
+  const effDocType = update.docType ?? existing.docType;
+  const hasMoney = (existing.amountPaid || 0) > EPS || (existing.amountCredited || 0) > EPS;
+  const statusChange = update.status !== undefined && update.status !== existing.status;
+  if (statusChange && update.status === 'PARTIALLY_PAID') {
+    return json({ error: 'PARTIALLY_PAID is set automatically when a part payment is recorded' }, 400);
+  }
+  if (hasMoney && update.docType !== undefined && update.docType !== existing.docType) {
+    return json({ error: 'This invoice has payments or credit notes; remove the payments first before changing its type.' }, 409);
+  }
+  if (hasMoney && update.clientId !== undefined && update.clientId !== existing.clientId) {
+    return json({ error: 'This invoice has payments or credit notes; remove the payments first before changing the client.' }, 409);
+  }
+  if (hasMoney && statusChange && update.status !== 'PAID') {
+    return json({
+      error: `This invoice has ${existing.amountPaid > EPS ? 'payments' : 'credit notes'} recorded. Remove the payments first (Payments panel on the invoice) before changing its status to ${update.status}.`,
+    }, 409);
+  }
+  // A tax invoice moved to PAID gets a payment for its full balance (see recordPayment).
+  const payInFull = effDocType === 'INVOICE' && statusChange && update.status === 'PAID';
+  if (payInFull) update.status = existing.status === 'DRAFT' || existing.status === 'CANCELLED' ? 'SENT' : existing.status;
+  if (!statusChange && update.status !== undefined) delete update.status;
+
+  // Non-invoice documents (proforma) keep the old "mark paid → optional bank receipt" behaviour.
+  const becomesPaid = effDocType !== 'INVOICE' && update.status === 'PAID' && !existing.paidDate;
+  if (accountId && (becomesPaid || payInFull)) {
     const account = await prisma.bankAccount.findUnique({ where: { id: accountId } });
     if (!account) return json({ error: 'Account not found' }, 400);
     if (!account.isActive) return json({ error: 'Account is inactive' }, 400);
@@ -315,9 +370,10 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
     const client = await prisma.client.findUnique({ where: { id: update.clientId }, select: { id: true } });
     if (!client) return json({ error: 'Client not found' }, 400);
   }
+  await ensureChartOfAccounts();
 
   try {
-    const doc = await prisma.$transaction(async (tx) => {
+    const { doc, payment } = await prisma.$transaction(async (tx) => {
       // Totals are recomputed whenever something they depend on changes.
       if (lines !== undefined || discountNum !== undefined || taxRateNum !== undefined || discountType !== undefined) {
         const effDiscount     = discountNum  ?? existing.discount;
@@ -332,6 +388,10 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
         }
         const totals = calcTotals(baseItems, discountArg, effDiscountType, effTaxRate);
         Object.assign(update, totals, { discountType: effDiscountType, taxRate: effTaxRate });
+        const settled = (existing.amountPaid || 0) + (existing.amountCredited || 0);
+        if (totals.totalAmount < settled - EPS) {
+          throw new HttpError(409, `The new total (${totals.totalAmount.toFixed(2)}) is less than the ${settled.toFixed(2)} already paid/credited. Remove payments or credit notes first.`);
+        }
       }
 
       if (lines !== undefined) {
@@ -340,21 +400,17 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
         await tx.invoiceItem.createMany({ data: lines.map((it) => ({ ...it, invoiceId: params.id })) });
       }
 
-      // Claim the DRAFT/SENT/... -> PAID transition atomically so a concurrent
-      // re-save can't post the payment twice.
+      // Claim the transition to PAID atomically so a concurrent re-save can't post twice.
       let claimedPayment = false;
       if (becomesPaid) {
         const claimed = await tx.invoice.updateMany({ where: { id: params.id, paidDate: null }, data: { paidDate: new Date() } });
         claimedPayment = claimed.count === 1;
       }
 
-      const saved = await tx.invoice.update({ where: { id: params.id }, data: update, include: includeAll });
+      const saved = await tx.invoice.update({ where: { id: params.id }, data: update });
 
-      // Only post a cash-in transaction on the actual transition to PAID (not a
-      // no-op re-save of an already-paid invoice), and only when the caller
-      // opted in with an accountId.
       if (claimedPayment && accountId) {
-        await tx.accountTransaction.create({
+        const txn = await tx.accountTransaction.create({
           data: {
             accountId,
             type: 'INVOICE_PAYMENT',
@@ -364,12 +420,33 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
             createdBy: user.id,
           },
         });
+        // Advance on a proforma/quotation: Dr bank, Cr customer advances.
+        await postBankTxn(txn.id, { db: tx, userId: user.id });
       }
-      return saved;
+
+      let pay = null;
+      if (payInFull) {
+        const balance = invoiceBalance(saved);
+        if (balance > EPS) {
+          pay = await recordPayment(saved.id, {
+            amount: balance,
+            date: toDate(rest.paidDate, 'paidDate') || new Date(),
+            method: ['BANK_TRANSFER', 'CHEQUE', 'CASH', 'CARD', 'ONLINE', 'OTHER'].includes(saved.paymentMethod) ? saved.paymentMethod : 'OTHER',
+            reference: saved.paymentRef,
+            bankAccountId: accountId || null,
+          }, user.id, { db: tx, emit: false });
+        }
+      }
+      // Re-derive balance/status and keep the ledger entry in sync.
+      await refreshInvoice(saved.id, { db: tx, userId: user.id });
+      return { doc: await tx.invoice.findUnique({ where: { id: saved.id }, include: includeAll }), payment: pay };
     }, TX_OPTIONS);
 
+    if (doc && doc.docType === 'INVOICE' && existing.status === 'DRAFT' && !['DRAFT', 'CANCELLED'].includes(doc.status)) emitInvoiceIssued(doc);
+    if (doc && payment) emitPaymentReceived(payment, doc);
     return json(doc);
   } catch (err: any) {
+    if (err instanceof HttpError) throw err;
     if (err?.code === 'P2025') return json({ error: 'Not found' }, 404);
     return json({ error: err.message }, 400);
   }
@@ -377,13 +454,20 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
 
 /* ─── DELETE /:id ─────────────────────────────────────────── */
 export const remove = handler<{ id: string }>(async (req, { params }) => {
-  await requirePermission(req, 'invoices', 'delete');
-  try {
-    await prisma.invoice.delete({ where: { id: params.id } });
-    return json({ message: 'Deleted' });
-  } catch {
-    return json({ error: 'Not found' }, 404);
-  }
+  const user = await requirePermission(req, 'invoices', 'delete');
+  const existing = await prisma.invoice.findUnique({ where: { id: params.id }, select: { id: true } });
+  if (!existing) return json({ error: 'Not found' }, 404);
+  const [payments, credits] = await Promise.all([
+    prisma.invoicePayment.count({ where: { invoiceId: params.id } }),
+    prisma.creditNote.count({ where: { invoiceId: params.id, status: 'ISSUED' } }),
+  ]);
+  if (payments) return json({ error: `This invoice has ${payments} payment(s) recorded. Remove the payments first, or cancel the invoice instead.` }, 409);
+  if (credits) return json({ error: 'This invoice has issued credit notes. Void them first, or keep the invoice.' }, 409);
+  await prisma.$transaction(async (tx) => {
+    await syncSourceEntry('INVOICE', params.id, null, { db: tx, userId: user.id });
+    await tx.invoice.delete({ where: { id: params.id } });
+  }, TX_OPTIONS);
+  return json({ message: 'Deleted' });
 });
 
 /* ─── POST /:id/duplicate ─────────────────────────────────── */
@@ -392,8 +476,7 @@ export const duplicate = handler<{ id: string }>(async (req, { params }) => {
   const src   = await prisma.invoice.findUnique({ where: { id: params.id }, include: { items: true } });
   if (!src) return json({ error: 'Not found' }, 404);
   try {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { id, createdAt, updatedAt, paidDate, invoiceNo: _no, items: srcItems, ...srcData } = src;
+    const { id, createdAt, updatedAt, paidDate, invoiceNo: _no, items: srcItems, amountPaid: _p, amountCredited: _c, recurringInvoiceId: _r, ...srcData } = src;
     const doc = await withUniqueRetry(async (attempt) => prisma.invoice.create({
       data: {
         ...srcData,
@@ -401,7 +484,6 @@ export const duplicate = handler<{ id: string }>(async (req, { params }) => {
         designOptions: src.designOptions ?? Prisma.DbNull,
         status: 'DRAFT',
         issueDate: new Date(),
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
         items: { create: srcItems.map(({ id: _id, invoiceId: _iv, createdAt: _c, ...item }: any) => item) },
       } as any,
       include: includeAll,

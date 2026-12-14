@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { PageSkeleton, Spinner } from '@/components/ui/Loaders';
 import toast from 'react-hot-toast';
 import {
   ArrowLeft, CheckCircle2, DollarSign, Pencil, Trash2, FileUp, FileText,
@@ -32,7 +33,7 @@ export default function ExpenseDetailPage() {
     enabled: !!id,
   });
 
-  const { data: accounts = [] } = useQuery({
+  const { data: accounts = [], isLoading: accountsLoading } = useQuery({
     queryKey: ['bank-accounts-list'],
     queryFn: () => api.get('/bank-accounts').then(r => r.data),
     enabled: payModal,
@@ -88,11 +89,7 @@ export default function ExpenseDetailPage() {
   };
 
   if (isLoading || !expense) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="w-8 h-8 border-2 border-primary-400 border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
+    return <div className="p-5"><PageSkeleton variant="detail" /></div>;
   }
 
   const canApprove = expense.status === 'DRAFT' || expense.status === 'PENDING_APPROVAL';
@@ -100,7 +97,7 @@ export default function ExpenseDetailPage() {
   const canEdit = expense.status !== 'PAID';
 
   return (
-    <div className="min-h-screen bg-gray-50 p-5">
+    <div className="min-h-screen p-5">
       {/* Top bar */}
       <div className="flex items-center justify-between mb-5">
         <div className="flex items-center gap-3">
@@ -123,27 +120,27 @@ export default function ExpenseDetailPage() {
             <p className="text-xs text-gray-400 mt-0.5">{CATEGORY_LABELS[expense.category] || expense.category} {expense.vendor ? `· ${expense.vendor}` : ''}</p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div data-tour="expense-actions" className="flex items-center gap-2">
           {canApprove && (
-            <button onClick={() => approve.mutate()} disabled={approve.isPending}
+            <button data-tour="expense-approve" onClick={() => approve.mutate()} disabled={approve.isPending}
               className="flex items-center gap-2 border border-blue-200 bg-blue-50 text-blue-600 font-bold text-sm px-4 py-2 rounded-xl hover:bg-blue-100 disabled:opacity-60 transition-colors">
-              <CheckCircle2 size={14} /> Approve
+              {approve.isPending ? <Spinner size={14} /> : <CheckCircle2 size={14} />} Approve
             </button>
           )}
           {canPay && (
-            <button onClick={() => setPayModal(true)}
+            <button data-tour="expense-mark-paid" onClick={() => setPayModal(true)}
               className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 text-emerald-600 font-bold text-sm px-4 py-2 rounded-xl hover:bg-emerald-100 transition-colors">
               <DollarSign size={14} /> Mark Paid
             </button>
           )}
-          <button onClick={() => canEdit && router.push(`/admin/finance/expenses/${id}/edit`)} disabled={!canEdit}
+          <button data-tour="expense-edit" onClick={() => canEdit && router.push(`/admin/finance/expenses/${id}/edit`)} disabled={!canEdit}
             title={canEdit ? 'Edit' : 'Paid expenses cannot be edited'}
             className="flex items-center gap-2 border border-gray-200 bg-white text-gray-700 font-bold text-sm px-4 py-2 rounded-xl hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
             <Pencil size={14} /> Edit
           </button>
-          <button onClick={() => { if (confirm(`Delete ${expense.expenseNo}?`)) del.mutate(); }}
-            className="flex items-center gap-2 border border-red-200 bg-white text-red-500 font-bold text-sm px-4 py-2 rounded-xl hover:bg-red-50 transition-colors">
-            <Trash2 size={14} /> Delete
+          <button onClick={() => { if (confirm(`Delete ${expense.expenseNo}?`)) del.mutate(); }} disabled={del.isPending}
+            className="flex items-center gap-2 border border-red-200 bg-white text-red-500 font-bold text-sm px-4 py-2 rounded-xl hover:bg-red-50 disabled:opacity-60 disabled:cursor-not-allowed transition-colors">
+            {del.isPending ? <Spinner size={14} /> : <Trash2 size={14} />} Delete
           </button>
         </div>
       </div>
@@ -214,7 +211,7 @@ export default function ExpenseDetailPage() {
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
+          <div data-tour="expense-receipt" className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
             <h3 className="text-sm font-bold text-gray-700 mb-3">Receipt</h3>
             {expense.receiptPath ? (
               <a href={`${API_URL}/${expense.receiptPath}`} target="_blank" rel="noopener noreferrer"
@@ -227,7 +224,7 @@ export default function ExpenseDetailPage() {
                   className="w-full text-xs text-gray-500 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-primary-50 file:text-primary-600 hover:file:bg-primary-100" />
                 <button type="submit" disabled={uploading}
                   className="w-full flex items-center justify-center gap-2 border border-gray-200 bg-white text-gray-700 font-bold text-xs px-4 py-2 rounded-xl hover:bg-gray-50 disabled:opacity-60 transition-colors">
-                  <FileUp size={13} /> {uploading ? 'Uploading…' : 'Upload Receipt'}
+                  {uploading ? <Spinner size={13} /> : <FileUp size={13} />} {uploading ? 'Uploading…' : 'Upload Receipt'}
                 </button>
               </form>
             )}
@@ -240,9 +237,9 @@ export default function ExpenseDetailPage() {
         <div className="space-y-4">
           <div>
             <label className="block text-xs font-bold text-gray-500 mb-1">Account (optional)</label>
-            <select value={payAccountId} onChange={e => setPayAccountId(e.target.value)}
-              className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary-400/30">
-              <option value="">No account (record only)</option>
+            <select value={payAccountId} onChange={e => setPayAccountId(e.target.value)} disabled={accountsLoading}
+              className="disabled:opacity-60 w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary-400/30">
+              <option value="">{accountsLoading ? 'Loading accounts…' : 'No account (record only)'}</option>
               {(accounts as any[]).map((a: any) => (
                 <option key={a.id} value={a.id}>{a.name} — {fmtCurrency(a.currentBalance)}</option>
               ))}
@@ -265,7 +262,7 @@ export default function ExpenseDetailPage() {
             </button>
             <button onClick={() => pay.mutate()} disabled={pay.isPending}
               className="flex items-center gap-2 bg-primary-400 hover:bg-primary-500 text-white font-bold text-sm px-4 py-2 rounded-xl disabled:opacity-60 transition-colors">
-              {pay.isPending ? 'Processing…' : 'Confirm Payment'}
+              {pay.isPending ? <><Spinner size={14} onDark /> Processing…</> : 'Confirm Payment'}
             </button>
           </div>
         </div>

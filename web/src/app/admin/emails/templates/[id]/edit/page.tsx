@@ -3,10 +3,12 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { useCan } from '@/lib/auth';
 import toast from 'react-hot-toast';
 import { ArrowLeft } from 'lucide-react';
 import { EmailEditorHandle } from '@/components/admin/email/EmailEditor';
 import TemplateBuilderForm, { TemplateFormValue } from '@/components/admin/email/TemplateBuilderForm';
+import { PageSkeleton, Spinner } from '@/components/ui/Loaders';
 
 const EMPTY: TemplateFormValue = { name: '', slug: '', category: 'TRANSACTIONAL', recipientType: '', module: 'system', subject: '' };
 
@@ -15,6 +17,7 @@ export default function EditTemplatePage() {
   const params = useParams();
   const qc = useQueryClient();
   const id = params.id as string;
+  const canEdit = useCan()('emails', 'edit');
   const editorRef = useRef<EmailEditorHandle>(null);
 
   const [value, setValue] = useState<TemplateFormValue>(EMPTY);
@@ -72,7 +75,7 @@ export default function EditTemplatePage() {
   }
 
   if (isLoading || !hydrated) {
-    return <div className="p-10 text-center text-gray-400 text-sm">Loading…</div>;
+    return <PageSkeleton variant="form" />;
   }
 
   return (
@@ -92,9 +95,10 @@ export default function EditTemplatePage() {
         existingMergeTags={template?.mergeTags} version={template?.version} />
 
       <div className="flex justify-end mt-5">
-        <button onClick={submit} disabled={save.isPending} className="btn-primary text-sm py-2.5 px-5 disabled:opacity-60">
+        {canEdit && <button data-tour="template-save" onClick={submit} disabled={save.isPending} className="inline-flex items-center gap-2 btn-primary text-sm py-2.5 px-5 disabled:opacity-60">
+          {save.isPending && <Spinner size={13} onDark />}
           {save.isPending ? 'Saving…' : 'Save Changes'}
-        </button>
+        </button>}
       </div>
     </div>
   );

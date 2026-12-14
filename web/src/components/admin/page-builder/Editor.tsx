@@ -16,7 +16,7 @@ import {
 } from '@/lib/pageBuilder/doc';
 import { ELEMENT_BY_TYPE } from '@/lib/pageBuilder/elements';
 import { sectionFor } from '@/lib/pageBuilder/templates';
-import { DEVICE_WIDTH, slugError, type Device, type PBNode, type PageDoc } from '@/lib/pageBuilder/types';
+import { DEVICE_WIDTH, pagePath, slugError, type Device, type PBNode, type PageDoc } from '@/lib/pageBuilder/types';
 import type { InlineEdit } from '@/components/pageBuilder/ui';
 import { SiteLinksDatalist } from '@/components/admin/site-builder/fields';
 import Canvas, { type CanvasAction } from './Canvas';
@@ -26,6 +26,7 @@ import { BlocksPanel, ElementsPanel, LayersPanel, type SavedBlock } from './Pane
 import { ConflictModal, RevisionsModal, SaveBlockModal } from './Modals';
 import { DEVICE_ICON } from './controls';
 import type { DragPayload, DropTarget } from './dnd';
+import EditorSkeleton from './EditorSkeleton';
 
 /* ─── Undo history ──────────────────────────────────────────────────────── */
 
@@ -204,7 +205,7 @@ export default function PageEditor({ id }: { id: string }) {
       setMeta(m => ({ ...m, status: 'published' }));
       setHasChanges(false);
       qc.invalidateQueries({ queryKey: ['pb-pages'] });
-      toast.success(<span>Published — <a className="underline font-semibold" href={`/${data.slug}`} target="_blank" rel="noreferrer">view live</a></span>);
+      toast.success(<span>Published — <a className="underline font-semibold" href={pagePath(data.slug, doc.settings.kind)} target="_blank" rel="noreferrer">view live</a></span>);
     } catch (e: any) {
       toast.error(e?.response?.data?.error || 'Could not publish');
     } finally {
@@ -213,7 +214,9 @@ export default function PageEditor({ id }: { id: string }) {
   };
   const unpublish = async () => {
     setPublishMenu(false);
+    if (publishing) return;
     if (!window.confirm('Take this page offline? Visitors will get a “not found” page until you publish again.')) return;
+    setPublishing(true);
     try {
       const { data } = await api.post(`/pages/${id}/unpublish`);
       baseUpdatedAt.current = data.updatedAt;
@@ -221,6 +224,7 @@ export default function PageEditor({ id }: { id: string }) {
       qc.invalidateQueries({ queryKey: ['pb-pages'] });
       toast.success('Page unpublished');
     } catch (e: any) { toast.error(e?.response?.data?.error || 'Could not unpublish'); }
+    finally { setPublishing(false); }
   };
 
   const reloadLatest = async () => {
@@ -438,7 +442,7 @@ export default function PageEditor({ id }: { id: string }) {
   if (pageQ.isError) {
     return <div className="fixed inset-0 z-[100] grid place-items-center bg-white text-sm text-gray-500">This page could not be loaded. <Link className="underline ml-1" href="/admin/pages">Back to pages</Link></div>;
   }
-  if (!doc) return <div className="fixed inset-0 z-[100] grid place-items-center bg-white"><Loader2 className="animate-spin text-teal-700" /></div>;
+  if (!doc) return <EditorSkeleton />;
 
   const status = meta.status === 'published' ? (hasChanges || saveState === 'dirty' ? 'changes' : 'live') : 'draft';
   const saveLabel = {
@@ -462,7 +466,7 @@ export default function PageEditor({ id }: { id: string }) {
       <header className="h-14 shrink-0 flex items-center gap-2 px-3 border-b border-gray-200 bg-white">
         <Link href="/admin/pages" className="grid place-items-center w-9 h-9 rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-900" title="Back to pages"><ArrowLeft size={18} /></Link>
         <div className="min-w-0 flex items-center gap-2">
-          <input value={meta.title} onChange={e => setMeta(m => ({ ...m, title: e.target.value }))} disabled={!canEdit}
+          <input data-tour="page-editor-title" value={meta.title} onChange={e => setMeta(m => ({ ...m, title: e.target.value }))} disabled={!canEdit}
             className="w-[220px] max-w-[26vw] h-9 px-2 rounded-lg text-[14px] font-bold text-gray-900 hover:bg-gray-50 focus:bg-white focus:ring-2 focus:ring-teal-600/20 outline-none truncate" />
           <span className={`hidden md:inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-[11px] font-bold ${status === 'live' ? 'bg-emerald-50 text-emerald-700' : status === 'changes' ? 'bg-amber-50 text-amber-700' : 'bg-gray-100 text-gray-600'}`}>
             <span className={`w-1.5 h-1.5 rounded-full ${status === 'live' ? 'bg-emerald-500' : status === 'changes' ? 'bg-amber-500' : 'bg-gray-400'}`} />
@@ -471,7 +475,7 @@ export default function PageEditor({ id }: { id: string }) {
         </div>
 
         <div className="flex-1 flex items-center justify-center gap-2">
-          <div className="flex p-0.5 rounded-lg bg-gray-100">
+          <div data-tour="page-editor-devices" className="flex p-0.5 rounded-lg bg-gray-100">
             {(['desktop', 'tablet', 'mobile'] as Device[]).map(d => {
               const I = DEVICE_ICON[d];
               return (
@@ -492,21 +496,21 @@ export default function PageEditor({ id }: { id: string }) {
           <button type="button" onClick={() => dispatch({ type: 'undo' })} disabled={!hist?.past.length} title="Undo (⌘Z)" className="grid place-items-center w-9 h-9 rounded-lg text-gray-600 hover:bg-gray-100 disabled:opacity-30"><Undo2 size={17} /></button>
           <button type="button" onClick={() => dispatch({ type: 'redo' })} disabled={!hist?.future.length} title="Redo (⇧⌘Z)" className="grid place-items-center w-9 h-9 rounded-lg text-gray-600 hover:bg-gray-100 disabled:opacity-30"><Redo2 size={17} /></button>
           <span className="w-px h-6 bg-gray-200 mx-1" />
-          <button type="button" onClick={() => setModal('revisions')} title="Version history" className="grid place-items-center w-9 h-9 rounded-lg text-gray-600 hover:bg-gray-100"><History size={17} /></button>
-          <button type="button" onClick={() => select(null)} title="Page settings & SEO" className={`grid place-items-center w-9 h-9 rounded-lg hover:bg-gray-100 ${!selectedId ? 'text-teal-700 bg-teal-50' : 'text-gray-600'}`}><Settings2 size={17} /></button>
-          <button type="button" onClick={openPreview} title="Preview in a new tab" className="hidden sm:flex items-center gap-1.5 h-9 px-3 rounded-lg text-[12.5px] font-semibold text-gray-700 hover:bg-gray-100"><Eye size={16} /> Preview</button>
+          <button data-tour="page-editor-history" type="button" onClick={() => setModal('revisions')} title="Version history" className="grid place-items-center w-9 h-9 rounded-lg text-gray-600 hover:bg-gray-100"><History size={17} /></button>
+          <button data-tour="page-editor-settings" type="button" onClick={() => select(null)} title="Page settings & SEO" className={`grid place-items-center w-9 h-9 rounded-lg hover:bg-gray-100 ${!selectedId ? 'text-teal-700 bg-teal-50' : 'text-gray-600'}`}><Settings2 size={17} /></button>
+          <button data-tour="page-editor-preview" type="button" onClick={openPreview} title="Preview in a new tab" className="hidden sm:flex items-center gap-1.5 h-9 px-3 rounded-lg text-[12.5px] font-semibold text-gray-700 hover:bg-gray-100"><Eye size={16} /> Preview</button>
           <span className="hidden md:flex items-center gap-1.5 text-[11.5px] text-gray-500 font-medium px-2 min-w-[92px]">{saveLabel}</span>
           {canPublish && (
-            <div className="relative flex">
+            <div data-tour="page-editor-publish" className="relative flex">
               <button type="button" onClick={publish} disabled={publishing || saveState === 'conflict'}
                 className="flex items-center gap-1.5 h-9 pl-4 pr-3 rounded-l-lg bg-teal-700 text-white text-[13px] font-semibold hover:bg-teal-800 disabled:opacity-60">
                 {publishing ? <Loader2 size={15} className="animate-spin" /> : <UploadCloud size={15} />}
                 {meta.status === 'published' ? 'Update' : 'Publish'}
               </button>
-              <button type="button" onClick={() => setPublishMenu(o => !o)} className="grid place-items-center w-8 h-9 rounded-r-lg bg-teal-700 text-white border-l border-white/20 hover:bg-teal-800"><ChevronDown size={14} /></button>
+              <button type="button" onClick={() => setPublishMenu(o => !o)} disabled={publishing} className="grid place-items-center w-8 h-9 rounded-r-lg bg-teal-700 text-white border-l border-white/20 hover:bg-teal-800 disabled:opacity-60"><ChevronDown size={14} /></button>
               {publishMenu && (
                 <div className="absolute right-0 top-11 w-56 rounded-xl bg-white shadow-2xl border border-gray-200 py-1.5 z-50 text-[12.5px]" onMouseLeave={() => setPublishMenu(false)}>
-                  {meta.status === 'published' && <a href={`/${meta.slug}`} target="_blank" rel="noreferrer" className="flex items-center gap-2 px-3 py-2 hover:bg-gray-50 text-gray-700"><ExternalLink size={14} /> View live page</a>}
+                  {meta.status === 'published' && <a href={pagePath(meta.slug, doc.settings.kind)} target="_blank" rel="noreferrer" className="flex items-center gap-2 px-3 py-2 hover:bg-gray-50 text-gray-700"><ExternalLink size={14} /> View live page</a>}
                   <button type="button" onClick={() => { setPublishMenu(false); save({ revision: 'Manual save' }).then(ok => ok && toast.success('Version saved')); }} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-gray-50 text-gray-700"><History size={14} /> Save a version now</button>
                   {meta.status === 'published' && <button type="button" onClick={unpublish} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-gray-50 text-red-600"><EyeOff size={14} /> Unpublish</button>}
                 </div>
@@ -520,8 +524,8 @@ export default function PageEditor({ id }: { id: string }) {
 
       <div className="flex-1 min-h-0 flex">
         {/* Left panel */}
-        <aside className="w-[272px] shrink-0 border-r border-gray-200 flex flex-col min-h-0 bg-white">
-          <div className="flex p-1.5 gap-1 border-b border-gray-100">
+        <aside data-tour="page-editor-left-panel" className="w-[272px] shrink-0 border-r border-gray-200 flex flex-col min-h-0 bg-white">
+          <div data-tour="page-editor-left-tabs" className="flex p-1.5 gap-1 border-b border-gray-100">
             {([['elements', 'Elements', <Plus key="p" size={14} />], ['blocks', 'Blocks', <Shapes key="s" size={14} />], ['layers', 'Layers', <Layers key="l" size={14} />]] as [LeftTab, string, React.ReactNode][]).map(([t, l, ic]) => (
               <button key={t} type="button" onClick={() => setLeft(t)} className={`flex-1 flex items-center justify-center gap-1.5 h-8 rounded-lg text-[12px] font-semibold transition ${left === t ? 'bg-teal-700 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>{ic}{l}</button>
             ))}
@@ -543,7 +547,7 @@ export default function PageEditor({ id }: { id: string }) {
           onResizeColumns={onResizeColumns} inline={inline} onInline={setInline} onInlineCommit={onInlineCommit} zoom={zoom} canPaste={canPaste} />
 
         {/* Right panel */}
-        <aside className="w-[320px] shrink-0 border-l border-gray-200 min-h-0 bg-white">
+        <aside data-tour="page-editor-right-panel" className="w-[320px] shrink-0 border-l border-gray-200 min-h-0 bg-white">
           {selected
             ? <Inspector key={selected.node.id} node={selected.node} device={device} setDevice={setDevice} onChange={updateSelected} />
             : <PageSettings doc={doc} meta={meta} onDoc={commit} onMeta={patch => setMeta(m => ({ ...m, ...patch }))} onImport={next => commit(next)} />}

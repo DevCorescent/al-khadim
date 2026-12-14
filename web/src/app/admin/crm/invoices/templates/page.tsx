@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
+import { CardGridSkeleton, Spinner } from '@/components/ui/Loaders';
 import {
   ArrowLeft, Copy, Download, FilePlus2, LayoutTemplate, Pencil, Plus, Search, Star, Trash2, Upload,
 } from 'lucide-react';
@@ -38,6 +39,7 @@ export default function InvoiceTemplatesPage() {
   const qc = useQueryClient();
   const [q, setQ] = useState('');
   const importRef = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
 
   const { data: templates = [], isLoading } = useQuery({
     queryKey: ['invoice-templates'],
@@ -75,6 +77,7 @@ export default function InvoiceTemplatesPage() {
   }
 
   async function importTemplate(file: File) {
+    setImporting(true);
     try {
       const raw = JSON.parse(await file.text());
       if (!raw?.data || typeof raw.data !== 'object') throw new Error('This file is not an invoice template');
@@ -86,6 +89,8 @@ export default function InvoiceTemplatesPage() {
       refresh();
     } catch (e: any) {
       toast.error(e.response?.data?.error || e.message || 'Could not import that file');
+    } finally {
+      setImporting(false);
     }
   }
 
@@ -104,31 +109,31 @@ export default function InvoiceTemplatesPage() {
         </div>
         <div className="relative">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search templates"
+          <input data-tour="invoice-templates-search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search templates"
             className="border border-gray-200 rounded-xl pl-8 pr-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary-400/30 w-48" />
         </div>
-        <button onClick={() => importRef.current?.click()}
-          className="flex items-center gap-2 border border-gray-200 bg-white text-gray-700 font-semibold text-sm px-4 py-2.5 rounded-xl hover:bg-gray-50">
-          <Upload size={15} /> Import
+        <button data-tour="invoice-templates-import" onClick={() => importRef.current?.click()} disabled={importing}
+          className="flex items-center gap-2 border border-gray-200 bg-white text-gray-700 font-semibold text-sm px-4 py-2.5 rounded-xl hover:bg-gray-50 disabled:opacity-60 disabled:cursor-not-allowed">
+          {importing ? <Spinner size={15} /> : <Upload size={15} />} {importing ? 'Importing…' : 'Import'}
         </button>
         <input ref={importRef} type="file" accept="application/json,.json" className="hidden"
           onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) importTemplate(f); }} />
-        <button onClick={() => router.push('/admin/crm/invoices/templates/new')}
+        <button data-tour="invoice-template-new" onClick={() => router.push('/admin/crm/invoices/templates/new')}
           className="flex items-center gap-2 bg-primary-400 hover:bg-primary-500 text-white font-bold text-sm px-4 py-2.5 rounded-xl">
           <Plus size={15} /> New template
         </button>
       </div>
 
       {isLoading ? (
-        <p className="text-sm text-gray-400">Loading…</p>
+        <div data-tour="invoice-templates-grid"><CardGridSkeleton count={6} /></div>
       ) : !templates.length ? (
-        <div className="bg-white rounded-2xl border border-gray-200 p-12 text-center">
+        <div data-tour="invoice-templates-grid" className="bg-white rounded-2xl border border-gray-200 p-12 text-center">
           <LayoutTemplate size={28} className="text-gray-300 mx-auto mb-3" />
           <p className="text-sm font-semibold text-gray-700">No templates yet</p>
           <p className="text-xs text-gray-400 mt-1">Create one with <strong>New template</strong>, or click <strong>Save as template</strong> in any invoice.</p>
         </div>
       ) : (
-        <div className="grid sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5">
+        <div data-tour="invoice-templates-grid" className="grid sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5">
           {shown.map((t: any) => {
             const d = t.data || {};
             return (
@@ -172,14 +177,18 @@ export default function InvoiceTemplatesPage() {
                   <button title="Edit" onClick={() => router.push(`/admin/crm/invoices/templates/${t.id}`)}
                     className="p-2 rounded-xl text-gray-400 hover:bg-gray-50 hover:text-gray-700"><Pencil size={14} /></button>
                   <button title={t.isDefault ? 'Stop using as default' : 'Use automatically for new documents'}
-                    onClick={() => update.mutate({ id: t.id, patch: { isDefault: !t.isDefault } })}
-                    className={`p-2 rounded-xl hover:bg-amber-50 ${t.isDefault ? 'text-amber-500' : 'text-gray-400'}`}><Star size={14} /></button>
+                    onClick={() => update.mutate({ id: t.id, patch: { isDefault: !t.isDefault } })} disabled={update.isPending}
+                    className={`p-2 rounded-xl hover:bg-amber-50 disabled:opacity-60 ${t.isDefault ? 'text-amber-500' : 'text-gray-400'}`}>
+                    {update.isPending && update.variables?.id === t.id ? <Spinner size={14} /> : <Star size={14} />}</button>
                   <button title="Duplicate" onClick={() => duplicate.mutate(t.id)} disabled={duplicate.isPending}
-                    className="p-2 rounded-xl text-gray-400 hover:bg-gray-50 hover:text-gray-700 disabled:opacity-50"><Copy size={14} /></button>
+                    className="p-2 rounded-xl text-gray-400 hover:bg-gray-50 hover:text-gray-700 disabled:opacity-50">
+                    {duplicate.isPending && duplicate.variables === t.id ? <Spinner size={14} /> : <Copy size={14} />}</button>
                   <button title="Export as a file" onClick={() => exportTemplate(t)}
                     className="p-2 rounded-xl text-gray-400 hover:bg-gray-50 hover:text-gray-700"><Download size={14} /></button>
                   <button title="Delete" onClick={() => { if (confirm(`Delete the template "${t.name}"? Invoices already made from it are not affected.`)) remove.mutate(t.id); }}
-                    className="p-2 rounded-xl text-gray-400 hover:bg-red-50 hover:text-red-500"><Trash2 size={14} /></button>
+                    disabled={remove.isPending && remove.variables === t.id}
+                    className="p-2 rounded-xl text-gray-400 hover:bg-red-50 hover:text-red-500 disabled:opacity-60">
+                    {remove.isPending && remove.variables === t.id ? <Spinner size={14} /> : <Trash2 size={14} />}</button>
                 </div>
               </div>
             );

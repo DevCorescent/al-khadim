@@ -1,7 +1,60 @@
+import type { Metadata } from 'next';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import Link from 'next/link';
+import { cache } from 'react';
+import { prisma } from '@/lib/prisma';
+import Image from 'next/image';
+import JsonLd from '@/components/seo/JsonLd';
+import { STATIC_PAGES } from '@/lib/seo/staticPages';
+import { pageMetadata } from '@/server/seo/metadata';
+import { getSeoSettings } from '@/server/seo/settings';
+import { breadcrumbLd } from '@/server/seo/jsonld';
+import { normalizeDoc } from '@/lib/pageBuilder/doc';
+import { getWebsiteContent } from '@/server/siteContent';
+import PublicPage from '@/components/pageBuilder/PublicPage';
 
+// The overview is built in Admin → Pages (page type "Services overview"); edits show immediately.
+export const dynamic = 'force-dynamic';
+
+/** The published page whose type is "Services overview", if there is one. */
+const loadIndex = cache(async () => {
+  const pages = await prisma.page.findMany({
+    where: { status: 'published' }, orderBy: { publishedAt: 'desc' },
+    select: { title: true, slug: true, published: true },
+  }).catch(() => []);
+  for (const p of pages) {
+    if (!p.published) continue;
+    const doc = normalizeDoc(p.published);
+    if (doc.settings.kind === 'servicesIndex') return { ...p, doc };
+  }
+  return null;
+});
+
+export async function generateMetadata(): Promise<Metadata> {
+  const page = await loadIndex();
+  const d = STATIC_PAGES.services;
+  if (!page) return pageMetadata({ title: d.title, description: d.description, keywords: d.keywords, path: d.path, cardEyebrow: d.eyebrow });
+  const { seo } = page.doc;
+  return pageMetadata({
+    title: seo.title || page.title,
+    description: seo.description || d.description,
+    keywords: seo.keywords || d.keywords,
+    image: seo.ogImage,
+    cardEyebrow: d.eyebrow,
+    path: '/services',
+    canonical: seo.canonical || undefined,
+    noindex: seo.noindex,
+  });
+}
+
+export default async function ServicesPage() {
+  const [page, seo] = await Promise.all([loadIndex(), getSeoSettings()]);
+  const crumbs = <JsonLd data={breadcrumbLd(seo, [{ name: 'Services', path: '/services' }])} />;
+  if (!page) return <>{crumbs}<LegacyServicesPage /></>;
+  const site = await getWebsiteContent();
+  return <>{crumbs}<PublicPage doc={page.doc} site={site} slug={page.slug} /></>;
+}
 const services = [
   {
     id: 'placement',
@@ -57,14 +110,15 @@ const SERVICE_IMAGES = [
   '1586528116311-ad8dd3c8310d',
 ];
 
-export default function ServicesPage() {
+/** Shown until a "Services overview" page is published in the page builder. */
+function LegacyServicesPage() {
   return (
     <>
       <Navbar />
       <main className="pt-[84px]">
-        <section className="bg-[linear-gradient(135deg,#0A3D4C_0%,#061E26_100%)] text-white py-16">
+        <section className="bg-[linear-gradient(135deg,#0B1B29_0%,#081520_100%)] text-white py-16">
           <div className="max-w-4xl mx-auto px-4 text-center">
-            <p className="text-[#C6A15B] text-sm font-semibold tracking-widest uppercase mb-3">OUR SERVICES</p>
+            <p className="text-[#C3A16A] text-sm font-semibold tracking-widest uppercase mb-3">OUR SERVICES</p>
             <h1 className="font-heading text-5xl font-bold mb-4">End-to-end HR Solutions</h1>
             <p className="text-gray-400 text-lg">Tailored for your success</p>
           </div>
@@ -88,11 +142,14 @@ export default function ServicesPage() {
                   </ul>
                   <Link href="/enquiry" className="btn-primary">Get Started →</Link>
                 </div>
-                <div className={`aspect-video bg-gradient-to-br from-gray-100 to-gray-200 rounded-2xl overflow-hidden ${i % 2 === 1 ? 'lg:order-1' : ''}`}>
-                  <img
-                    src={`https://images.unsplash.com/photo-${SERVICE_IMAGES[i % SERVICE_IMAGES.length]}?w=600&q=80`}
+                <div className={`relative aspect-video bg-gradient-to-br from-gray-100 to-gray-200 rounded-2xl overflow-hidden ${i % 2 === 1 ? 'lg:order-1' : ''}`}>
+                  <Image
+                    src={`https://images.unsplash.com/photo-${SERVICE_IMAGES[i % SERVICE_IMAGES.length]}?w=1200&q=80`}
                     alt={s.title}
-                    className="w-full h-full object-cover"
+                    fill
+                    sizes="(min-width: 1024px) 560px, 100vw"
+                    className="object-cover"
+                    priority={i === 0}
                   />
                 </div>
               </div>

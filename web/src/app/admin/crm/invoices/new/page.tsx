@@ -2,6 +2,7 @@
 import { Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import InvoiceBuilder from '../_components/InvoiceBuilder';
+import { PageSkeleton } from '@/components/ui/Loaders';
 
 function NewInvoiceContent() {
   const params   = useSearchParams();
@@ -15,7 +16,7 @@ function NewInvoiceContent() {
 
 export default function NewInvoicePage() {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<div className="p-4 sm:p-6"><PageSkeleton variant="form" /></div>}>
       <NewInvoiceContent />
     </Suspense>
   );

@@ -11,8 +11,12 @@ import {
 } from './sections/Content';
 import { Candidates, Jobs } from './sections/Live';
 import { GlobalHiring, ServiceStrip } from './sections/Showcase';
+import Gallery from './sections/Gallery';
+
+const REVEAL_SELECTOR = '.hp-reveal, .hp-reveal-zoom, .hp-reveal-left, .hp-reveal-right, .hp-draw';
 
 const RENDERERS: Record<string, React.ComponentType<{ s: HomeSection }>> = {
+  gallery: Gallery,
   hero: Hero, logos: Logos, about: About, stats: Stats, services: Services, process: Process,
   industries: Industries, features: Features, emirates: Emirates, jobs: Jobs, candidates: Candidates,
   testimonials: Testimonials, awards: Awards, leadership: Leadership, cvUpload: CvUpload, faq: Faq,
@@ -88,6 +92,8 @@ export default function HomeRenderer({ initial, preview = false }: { initial: We
 
   // Scroll reveal. Elements already on screen are marked visible before the
   // animate class goes on, so nothing above the fold blinks out and back in.
+  // Siblings in a grid get a small stagger, and elements that mount later
+  // (live jobs / candidates arriving from the API) are picked up as they appear.
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
@@ -95,26 +101,100 @@ export default function HomeRenderer({ initial, preview = false }: { initial: We
       root.classList.remove('hp-animate');
       return;
     }
-    const els = Array.from(root.querySelectorAll<HTMLElement>('.hp-reveal:not(.is-visible)'));
-    for (const el of els) if (el.getBoundingClientRect().top < window.innerHeight) el.classList.add('is-visible');
-    root.classList.add('hp-animate');
+    const SEL = REVEAL_SELECTOR.split(',').map(s => `${s.trim()}:not(.is-visible)`).join(',');
+    const timers: number[] = [];
     const obs = new IntersectionObserver(entries => {
-      for (const e of entries) if (e.isIntersecting) { e.target.classList.add('is-visible'); obs.unobserve(e.target); }
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        const el = e.target as HTMLElement;
+        el.classList.add('is-visible');
+        obs.unobserve(el);
+        // Drop the stagger once revealed, so hover transitions on the same element stay instant.
+        if (el.dataset.hpStagger) timers.push(window.setTimeout(() => { el.style.removeProperty('--hp-d'); delete el.dataset.hpStagger; }, 1600));
+      }
     }, { rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
-    els.forEach(el => { if (!el.classList.contains('is-visible')) obs.observe(el); });
-    return () => obs.disconnect();
+    const track = (els: HTMLElement[], initial: boolean) => {
+      for (const el of els) {
+        if (el.dataset.hpTracked) continue;
+        el.dataset.hpTracked = '1';
+        if (initial && el.getBoundingClientRect().top < window.innerHeight) { el.classList.add('is-visible'); continue; }
+        if (!el.style.getPropertyValue('--hp-d') && el.parentElement) {
+          const sibs = Array.from(el.parentElement.children).filter(c => c.matches(REVEAL_SELECTOR));
+          const i = sibs.indexOf(el);
+          if (sibs.length > 1 && i > 0) { el.style.setProperty('--hp-d', `${Math.min(i, 8) * 80}ms`); el.dataset.hpStagger = '1'; }
+        }
+        obs.observe(el);
+      }
+    };
+    track(Array.from(root.querySelectorAll<HTMLElement>(SEL)), true);
+    root.classList.add('hp-animate');
+    const mo = new MutationObserver(() => track(Array.from(root.querySelectorAll<HTMLElement>(SEL)), false));
+    mo.observe(root, { childList: true, subtree: true });
+    return () => {
+      obs.disconnect();
+      mo.disconnect();
+      timers.forEach(t => clearTimeout(t));
+      root.querySelectorAll<HTMLElement>('[data-hp-tracked]').forEach(el => { delete el.dataset.hpTracked; });
+    };
   }, [theme.animations, content]);
+
+  // Reading progress bar, written straight to the DOM once per frame.
+  const progressRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const bar = progressRef.current;
+    if (!bar || preview || !theme.animations) return;
+    let raf = 0;
+    const update = () => {
+      raf = 0;
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      bar.style.transform = `scaleX(${max > 0 ? Math.min(1, window.scrollY / max) : 0})`;
+    };
+    const onScroll = () => { if (!raf) raf = requestAnimationFrame(update); };
+    update();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
+    return () => { window.removeEventListener('scroll', onScroll); window.removeEventListener('resize', onScroll); cancelAnimationFrame(raf); };
+  }, [preview, theme.animations]);
+
+  // Cursor spotlight on .hp-spot cards and a soft tilt on .hp-tilt ones (mouse only).
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || !theme.animations) return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    let last: HTMLElement | null = null;
+    const reset = (el: HTMLElement | null) => { if (el) { el.style.removeProperty('--rx'); el.style.removeProperty('--ry'); } };
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') return;
+      const el = (e.target as HTMLElement).closest?.('.hp-spot, .hp-tilt') as HTMLElement | null;
+      if (el !== last) { reset(last); last = el; }
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+      el.style.setProperty('--mx', `${(x * 100).toFixed(1)}%`);
+      el.style.setProperty('--my', `${(y * 100).toFixed(1)}%`);
+      if (el.classList.contains('hp-tilt')) {
+        el.style.setProperty('--rx', `${((0.5 - y) * 6).toFixed(2)}deg`);
+        el.style.setProperty('--ry', `${((x - 0.5) * 7).toFixed(2)}deg`);
+      }
+    };
+    const onLeave = () => { reset(last); last = null; };
+    root.addEventListener('pointermove', onMove, { passive: true });
+    root.addEventListener('pointerleave', onLeave);
+    return () => { root.removeEventListener('pointermove', onMove); root.removeEventListener('pointerleave', onLeave); };
+  }, [theme.animations]);
 
   const sections = homepage.sections.filter(s => s.enabled && RENDERERS[s.type]);
   const first = sections[0];
   const heroFirst = first?.type === 'hero';
-  const overDarkHero = heroFirst && !['split', 'showcase'].includes(first.layout);
+  const lightHero = first?.layout === 'slider' && first?.heroTone === 'light';
+  const overDarkHero = heroFirst && !['split', 'showcase'].includes(first.layout) && !lightHero;
   const topBar = navbar.topBarEnabled;
 
   return (
     <div ref={rootRef} className={`hp-root bg-hp-surface ${preview ? 'hp-preview' : ''}`} style={themeVars(theme) as React.CSSProperties}>
       {/* eslint-disable-next-line @next/next/no-page-custom-font */}
       <link rel="stylesheet" href={fontsHref(theme)} />
+      {!preview && theme.animations && <div ref={progressRef} aria-hidden className="hp-progress" />}
       <Navbar config={navbar} footerConfig={footer} overDarkHero={overDarkHero} flagStripe={theme.flagStripe} />
       <main>
         {!heroFirst && <div aria-hidden className={topBar ? 'h-[67px] md:h-[103px] lg:h-[111px]' : 'h-[67px] lg:h-[75px]'} />}

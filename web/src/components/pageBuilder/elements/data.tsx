@@ -3,7 +3,9 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, Briefcase, CheckCircle2, Clock, Loader2, MapPin, Wallet } from 'lucide-react';
 import api from '@/lib/api';
-import { PBButton, RawHtml, colsVars, n, usePB } from '../ui';
+import { trackEvent } from '@/lib/analytics/client';
+import { IconBadge, PBButton, RawHtml, clr, colsVars, n, usePB } from '../ui';
+import { PBIcon } from '../icons';
 import type { ElProps } from './basic';
 
 /* ─── Form ──────────────────────────────────────────────────────────────── */
@@ -47,6 +49,7 @@ export function FormEl({ node, p }: ElProps) {
         values: fields.map((_, i) => (typeof values[i] === 'boolean' ? (values[i] ? 'Yes' : 'No') : String(values[i] ?? ''))),
       });
       setState('done');
+      trackEvent('enquiry_submitted', { via: 'page_form', page: String(slug || '').slice(0, 60) });
       const to = String(p.redirect || '');
       if (to && (to.startsWith('/') || /^https?:\/\//i.test(to))) window.location.href = to;
     } catch (e: any) {
@@ -55,7 +58,7 @@ export function FormEl({ node, p }: ElProps) {
     }
   }
 
-  const card = p.card === 'card' ? { background: '#fff', color: 'rgb(var(--hp-text))', padding: 'clamp(22px, 4cqi, 36px)', borderRadius: 'var(--hp-radius-card)', boxShadow: '0 1px 2px rgba(6,30,38,.05), 0 30px 60px -30px rgba(6,30,38,.3)' }
+  const card = p.card === 'card' ? { background: '#fff', color: 'rgb(var(--hp-text))', padding: 'clamp(22px, 4cqi, 36px)', borderRadius: 'var(--hp-radius-card)', boxShadow: '0 1px 2px rgba(8,21,32,.05), 0 30px 60px -30px rgba(8,21,32,.3)' }
     : p.card === 'glass' ? { background: 'rgba(255,255,255,.08)', border: '1px solid rgba(255,255,255,.16)', backdropFilter: 'blur(14px)', padding: 'clamp(22px, 4cqi, 36px)', borderRadius: 'var(--hp-radius-card)' }
       : {};
 
@@ -153,7 +156,7 @@ export function Jobs({ p }: ElProps) {
         </div>
       ) : !jobs.length ? (
         <div className="pb-card pb-card-filled" style={{ textAlign: 'center', padding: 40 }}>
-          <Briefcase size={26} style={{ color: 'rgb(var(--hp-gold))', margin: '0 auto 10px' }} />
+          <Briefcase size={26} style={{ color: 'var(--pb-gold-text)', margin: '0 auto 10px' }} />
           <p className="pb-muted" style={{ margin: 0 }}>{p.emptyText}</p>
         </div>
       ) : (
@@ -186,4 +189,181 @@ export function Jobs({ p }: ElProps) {
 export function HtmlEl({ p }: ElProps) {
   const { editing } = usePB();
   return <RawHtml style={{ pointerEvents: editing ? 'none' : undefined }} html={String(p.code || '')} />;
+}
+
+/* ─── Service cards (published service pages) ───────────────────────────── */
+
+interface SvcCard {
+  slug: string; href: string; title: string; tagline: string; summary: string; icon: string; image: string;
+  category: string; highlights: string[]; badge: string; accent: string; featured: boolean; order: number;
+}
+
+/** Spotlight + tilt follow the pointer through CSS variables, so React never re-renders on move. */
+function trackPointer(e: React.PointerEvent<HTMLElement>, tilt: boolean) {
+  if (e.pointerType !== 'mouse') return;
+  const el = e.currentTarget;
+  const r = el.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+  el.style.setProperty('--mx', `${(x * 100).toFixed(1)}%`);
+  el.style.setProperty('--my', `${(y * 100).toFixed(1)}%`);
+  if (tilt) {
+    el.style.setProperty('--rx', `${((0.5 - y) * 7).toFixed(2)}deg`);
+    el.style.setProperty('--ry', `${((x - 0.5) * 8).toFixed(2)}deg`);
+  }
+}
+function resetPointer(e: React.PointerEvent<HTMLElement>) {
+  e.currentTarget.style.removeProperty('--rx');
+  e.currentTarget.style.removeProperty('--ry');
+}
+
+export function ServicesEl({ p }: ElProps) {
+  const { editing, slug } = usePB();
+  const limit = Math.max(1, Math.min(24, n(p.limit, 12)));
+  const { data, isLoading } = useQuery({
+    queryKey: ['pb-public-services'],
+    queryFn: () => api.get('/pages/services').then(r => r.data),
+    staleTime: 60 * 1000,
+  });
+  let cards: SvcCard[] = Array.isArray(data) ? data : [];
+  const only = String(p.only || '').split(',').map((s: string) => s.trim().toLowerCase()).filter(Boolean);
+  if (only.length) cards = only.map(s => cards.find(c => c.slug === s)).filter(Boolean) as SvcCard[];
+  if (p.category) cards = cards.filter(c => c.category.toLowerCase() === String(p.category).trim().toLowerCase());
+  if (p.excludeCurrent && slug) cards = cards.filter(c => c.slug !== slug);
+  cards = cards.slice(0, limit);
+
+  const layout = String(p.layout || 'cards');
+  const fx = String(p.hoverFx || 'spotlight');
+  const accent = clr(p.accent);
+  const vars: React.CSSProperties = { ...colsVars(p, 'cols', n(p.gap, 20)), ...(accent ? { ['--svc-accent-el' as any]: accent } : {}) };
+  const fxCls = `pb-svc-fx-${fx}`;
+  const move = fx === 'spotlight' || fx === 'tilt' ? (e: React.PointerEvent<HTMLElement>) => trackPointer(e, fx === 'tilt') : undefined;
+  const leave = fx === 'tilt' ? resetPointer : undefined;
+  const link = (c: SvcCard) => (editing ? undefined : c.href);
+  const aspect = p.aspect && p.aspect !== 'auto' ? String(p.aspect) : '4/3';
+
+  if (isLoading) {
+    return (
+      <div className="pb-grid" style={vars}>
+        {Array.from({ length: Math.min(limit, 6) }).map((_, i) => <div key={i} className="pb-card pb-card-bordered" style={{ height: 220, animation: 'pb-pulse 1.4s ease-in-out infinite' }} />)}
+      </div>
+    );
+  }
+  if (!cards.length) {
+    return (
+      <div className="pb-card pb-card-filled" style={{ textAlign: 'center', padding: 40 }}>
+        <PBIcon name="LayoutGrid" size={26} style={{ color: 'var(--pb-gold-text)', margin: '0 auto 10px' }} />
+        <p className="pb-muted" style={{ margin: 0 }}>{editing ? 'Publish pages with the type “Service page” and they will be listed here.' : p.emptyText}</p>
+      </div>
+    );
+  }
+
+  const meta = (c: SvcCard, dark = false) => (
+    <>
+      {p.showCategory && c.category && <span className={`pb-svc-cat ${dark ? 'is-dark' : ''}`}>{c.category}</span>}
+      <h3 className="pb-h pb-h-sm pb-svc-title">{c.title}</h3>
+      {p.showTagline && c.tagline && <p className="pb-svc-tagline">{c.tagline}</p>}
+    </>
+  );
+  const body = (c: SvcCard) => (
+    <>
+      {p.showSummary && c.summary && <p className="pb-muted pb-svc-summary">{c.summary}</p>}
+      {p.showHighlights && c.highlights.length > 0 && (
+        <ul className="pb-svc-hl">{c.highlights.slice(0, 4).map((h, i) => <li key={i}><CheckCircle2 size={14} />{h}</li>)}</ul>
+      )}
+    </>
+  );
+  const more = (dark = false) => p.linkLabel ? <span className={`pb-svc-more ${dark ? 'is-dark' : ''}`}>{p.linkLabel} <ArrowUpRight size={15} /></span> : null;
+  const badge = (c: SvcCard) => p.showBadge && c.badge ? <span className="pb-svc-badge">{c.badge}</span> : null;
+  const icon = (c: SvcCard, look: string = 'gradient') => p.showIcon ? <IconBadge name={c.icon} size={22} shape="rounded" look={look} bg={c.accent || accent} className="pb-svc-icon" /> : null;
+  const cardStyle = (c: SvcCard): React.CSSProperties => (c.accent ? { ['--svc-accent' as any]: c.accent } : {});
+
+  let content: React.ReactNode;
+  if (layout === 'overlay' || layout === 'bento') {
+    content = (
+      <div className={layout === 'bento' ? 'pb-svc-bento' : 'pb-grid'} style={vars}>
+        {(() => {
+          const isBig = (c: typeof cards[number], i: number) => layout === 'bento' && (c.featured || (i === 0 && !cards.some(x => x.featured)));
+          // Stretch the last bento tile so the final row has no empty cells (4 cols desktop, 2 tablet).
+          const cells = cards.reduce((t, c, i) => t + (isBig(c, i) ? 4 : 1), 0);
+          const d = cells % 4, last = cards.length - 1;
+          const tailVars = { '--ls-d': d ? `span ${5 - d}` : 'auto', '--ls-t': cells % 2 ? 'span 2' : 'auto' } as React.CSSProperties;
+          return cards.map((c, i) => {
+          const big = isBig(c, i);
+          const tail = layout === 'bento' && i === last && !big && i > 0;
+          return (
+            <a key={c.slug} href={link(c)} onPointerMove={move} onPointerLeave={leave}
+              className={`pb-svc pb-svc-tile ${fxCls} ${big ? 'is-big' : ''} ${tail ? 'is-tail' : ''}`} style={{ ...cardStyle(c), ...(tail ? tailVars : {}), ...(layout === 'overlay' ? { aspectRatio: aspect } : {}) }}>
+              {c.image ? <img src={c.image} alt="" loading="lazy" className="pb-svc-img" /> : <span className="pb-svc-img pb-svc-img-fallback" />}
+              <span className="pb-svc-shade" />
+              {badge(c)}
+              <div className="pb-svc-tile-body">
+                {p.showIcon && <span className="pb-svc-tile-icon"><PBIcon name={c.icon} fallback="Briefcase" size={20} /></span>}
+                {meta(c, true)}
+                {p.showSummary && c.summary && <p className="pb-svc-tile-summary">{c.summary}</p>}
+                {more(true)}
+              </div>
+            </a>
+          );
+          });
+        })()}
+      </div>
+    );
+  } else if (layout === 'list') {
+    content = (
+      <div className="pb-svc-list" style={vars}>
+        {cards.map((c, i) => (
+          <a key={c.slug} href={link(c)} onPointerMove={move} onPointerLeave={leave} className={`pb-svc pb-svc-row pb-card pb-card-${p.card || 'bordered'} ${fxCls}`} style={cardStyle(c)}>
+            <span className="pb-svc-num">{String(i + 1).padStart(2, '0')}</span>
+            {icon(c, 'soft')}
+            <div className="pb-svc-row-main">{meta(c)}{p.showSummary && c.summary && <p className="pb-muted pb-svc-summary">{c.summary}</p>}</div>
+            {badge(c)}
+            <span className="pb-svc-row-arrow"><ArrowUpRight size={20} /></span>
+          </a>
+        ))}
+      </div>
+    );
+  } else if (layout === 'minimal') {
+    content = (
+      <div className="pb-grid" style={vars}>
+        {cards.map(c => (
+          <a key={c.slug} href={link(c)} className="pb-svc pb-svc-mini" style={cardStyle(c)}>
+            <span className="pb-svc-mini-icon"><PBIcon name={c.icon} fallback="Briefcase" size={18} /></span>
+            <span className="pb-svc-mini-title">{c.title}</span>
+            <ArrowUpRight size={16} className="pb-svc-mini-arrow" />
+          </a>
+        ))}
+      </div>
+    );
+  } else {
+    const withImage = layout === 'image';
+    content = (
+      <div className="pb-grid" style={vars}>
+        {cards.map(c => (
+          <a key={c.slug} href={link(c)} onPointerMove={move} onPointerLeave={leave}
+            className={`pb-svc pb-svc-card pb-card pb-card-${p.card || 'shadow'} ${fxCls} ${withImage ? 'has-image' : ''}`} style={cardStyle(c)}>
+            {withImage && (
+              <div className="pb-svc-media" style={{ aspectRatio: aspect }}>
+                {c.image ? <img src={c.image} alt="" loading="lazy" className="pb-svc-img" /> : <span className="pb-svc-img pb-svc-img-fallback" />}
+              </div>
+            )}
+            {badge(c)}
+            <div className="pb-svc-card-body">
+              {icon(c)}
+              {meta(c)}
+              {body(c)}
+              {more()}
+            </div>
+            <span className="pb-svc-bar" aria-hidden />
+          </a>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      {content}
+      {p.ctaLabel && <div style={{ display: 'flex', justifyContent: 'center', marginTop: 32 }}><PBButton b={{ label: p.ctaLabel, href: p.ctaHref, variant: 'outline', icon: 'ArrowRight' }} /></div>}
+    </div>
+  );
 }

@@ -106,9 +106,14 @@ export const list = handler(async (req) => {
 export const listPublic = handler(async (req) => {
   const { limit } = pagination(query(req), { defaultLimit: 50, maxLimit: 50 });
   const jobs = await prisma.job.findMany({
-    where: { status: 'OPEN', isPublished: true },
+    // Jobs past their application deadline are hidden (the job page and sitemap treat them as closed).
+    where: { status: 'OPEN', isPublished: true, OR: [{ deadline: null }, { deadline: { gte: new Date() } }] },
     orderBy: { createdAt: 'desc' },
-    include: { client: { select: { companyName: true, country: true } } },
+    include: {
+      client: { select: { companyName: true, country: true } },
+      category: { select: { name: true } },
+      industry: { select: { key: true, name: true } },
+    },
     // Internal account ids (company requester / publishing staff user) are not public.
     omit: { requestedByClientUserId: true, publishedByUserId: true },
     take: limit,

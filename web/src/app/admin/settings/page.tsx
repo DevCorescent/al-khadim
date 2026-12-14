@@ -6,8 +6,9 @@ import DataTable from '@/components/admin/DataTable';
 import Modal from '@/components/admin/Modal';
 import toast from 'react-hot-toast';
 import { Pencil, Trash2, Building2, DollarSign, Globe, Save, Lock } from 'lucide-react';
-import { useAuth } from '@/lib/auth';
+import { useAuth, useCan } from '@/lib/auth';
 import type { GeneralSettings } from '@/lib/useSettings';
+import { LoadingButton, Spinner } from '@/components/ui/Loaders';
 
 const ROLES = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'RECRUITER', 'HR', 'ACCOUNTANT', 'VIEWER'];
 const ROLE_COLORS: Record<string, string> = {
@@ -71,23 +72,27 @@ const MONTHS = [
 ];
 
 const columns = [
-  { key: 'name', label: 'Name' },
-  { key: 'email', label: 'Email' },
-  { key: 'role', label: 'Role', render: (v: string) => <span className={`badge ${ROLE_COLORS[v]}`}>{v}</span> },
-  { key: 'phone', label: 'Phone' },
-  { key: 'isActive', label: 'Status', render: (v: boolean) => <span className={`badge ${v ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>{v ? 'Active' : 'Inactive'}</span> },
-  { key: 'lastLogin', label: 'Last Login', render: (v: string) => v ? new Date(v).toLocaleDateString() : 'Never' },
+  { key: 'name', label: 'Name', primary: true },
+  { key: 'email', label: 'Email', hideBelow: 'lg', truncate: true },
+  { key: 'role', label: 'Role', nowrap: true, render: (v: string) => <span className={`badge ${ROLE_COLORS[v]}`}>{v}</span> },
+  { key: 'phone', label: 'Phone', hideBelow: '2xl', nowrap: true },
+  { key: 'isActive', label: 'Status', nowrap: true, render: (v: boolean) => <span className={`badge ${v ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>{v ? 'Active' : 'Inactive'}</span> },
+  { key: 'lastLogin', label: 'Last Login', hideBelow: 'xl', nowrap: true, render: (v: string) => v ? new Date(v).toLocaleDateString() : 'Never' },
 ];
 
 export default function SettingsPage() {
   const qc = useQueryClient();
   const { user } = useAuth();
+  const can = useCan();
+  // Saving general settings writes SiteConfig "general", which the API guards with site_editor.edit.
+  const canSaveGeneral = can('site_editor', 'edit');
+  const canViewUsers = can('users', 'view');
   const [modal, setModal] = useState(false);
   const [editing, setEditing] = useState<any>(null);
   const [pwModal, setPwModal] = useState(false);
 
   // General settings state
-  const { data: generalData } = useQuery<GeneralSettings>({
+  const { data: generalData, isLoading: generalLoading } = useQuery<GeneralSettings>({
     queryKey: ['site-config-general'],
     queryFn: () => api.get('/site-config/general').then(r => r.data),
   });
@@ -127,6 +132,7 @@ export default function SettingsPage() {
   const { data: users, isLoading } = useQuery({
     queryKey: ['users'],
     queryFn: () => api.get('/users').then(r => r.data),
+    enabled: canViewUsers,
   });
 
   const save = useMutation({
@@ -162,7 +168,7 @@ export default function SettingsPage() {
   return (
     <div className="space-y-6">
       {/* Profile Card */}
-      <div className="bg-white rounded-xl border border-gray-100 p-6">
+      <div data-tour="settings-profile" className="bg-white rounded-xl border border-gray-100 p-6">
         <h3 className="font-semibold text-gray-900 mb-4">My Profile</h3>
         <div className="flex items-center gap-4 mb-4">
           <div className="w-16 h-16 bg-primary-400 rounded-full flex items-center justify-center text-white font-bold text-2xl">
@@ -174,13 +180,13 @@ export default function SettingsPage() {
             <span className={`badge mt-1 ${ROLE_COLORS[user?.role || ''] || 'bg-gray-100 text-gray-600'}`}>{user?.role}</span>
           </div>
         </div>
-        <button onClick={() => setPwModal(true)} className="btn-outline text-sm py-2 px-4">Change Password</button>
+        <button onClick={() => setPwModal(true)} data-tour="settings-change-password" className="btn-outline text-sm py-2 px-4">Change Password</button>
       </div>
 
       {user?.role === 'SUPER_ADMIN' && <RecruitmentRules />}
 
       {/* ── General Settings ── */}
-      <form onSubmit={submitGeneral} className="bg-white rounded-xl border border-gray-100 p-6 space-y-6">
+      <form onSubmit={submitGeneral} data-tour="settings-general" className="bg-white rounded-xl border border-gray-100 p-6 space-y-6">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 bg-primary-50 rounded-lg flex items-center justify-center">
@@ -188,13 +194,15 @@ export default function SettingsPage() {
             </div>
             <div>
               <h3 className="font-semibold text-gray-900">General Settings</h3>
-              <p className="text-xs text-gray-400">Company info, currency & regional preferences</p>
+              <p className="text-xs text-gray-400 flex items-center gap-1.5">
+                {generalLoading ? <><Spinner size={11} /> Loading saved settings…</> : 'Company info, currency & regional preferences'}
+              </p>
             </div>
           </div>
-          <button type="submit" disabled={saveGeneral.isPending}
-            className="flex items-center gap-2 bg-primary-400 hover:bg-primary-500 text-white text-sm font-bold px-4 py-2 rounded-xl disabled:opacity-60 transition-colors">
-            <Save size={14}/>{saveGeneral.isPending ? 'Saving…' : 'Save Settings'}
-          </button>
+          {canSaveGeneral && <button type="submit" disabled={saveGeneral.isPending || generalLoading} data-tour="settings-save"
+            className="flex items-center gap-2 bg-primary-400 hover:bg-primary-500 text-white text-sm font-bold px-4 py-2 rounded-xl disabled:opacity-60 disabled:cursor-not-allowed transition-colors">
+            {saveGeneral.isPending ? <Spinner size={14} onDark /> : <Save size={14}/>}{saveGeneral.isPending ? 'Saving…' : 'Save Settings'}
+          </button>}
         </div>
 
         {/* Company Info */}
@@ -332,23 +340,25 @@ export default function SettingsPage() {
       </form>
 
       {/* User Management */}
-      <DataTable
+      {canViewUsers && <DataTable
         title={`User Management (${users?.length || 0})`}
         columns={columns}
         data={users || []}
         isLoading={isLoading}
-        onAdd={() => { setEditing(null); setModal(true); }}
+        onAdd={can('users', 'create') ? () => { setEditing(null); setModal(true); } : undefined}
         addLabel="Add User"
         actions={(row) => row.id !== user?.id ? (
           <div className="flex gap-1.5">
-            <button onClick={() => { setEditing(row); setModal(true); }} className="p-1.5 hover:bg-blue-50 rounded text-blue-600"><Pencil size={14} /></button>
-            <button onClick={() => { if (confirm('Delete user?')) del.mutate(row.id); }} className="p-1.5 hover:bg-red-50 rounded text-red-500"><Trash2 size={14} /></button>
+            {can('users', 'edit') && <button onClick={() => { setEditing(row); setModal(true); }} className="p-1.5 hover:bg-blue-50 rounded text-blue-600"><Pencil size={14} /></button>}
+            {can('users', 'delete') && <button onClick={() => { if (del.isPending) return; if (confirm('Delete user?')) del.mutate(row.id); }} disabled={del.isPending} className="p-1.5 hover:bg-red-50 rounded text-red-500 disabled:opacity-50 disabled:cursor-not-allowed">
+              {del.isPending && del.variables === row.id ? <Spinner size={14} label="Deleting" /> : <Trash2 size={14} />}
+            </button>}
           </div>
         ) : <span className="text-xs text-gray-400">You</span>}
-      />
+      />}
 
       {/* Add/Edit User Modal */}
-      <Modal isOpen={modal} onClose={() => { setModal(false); setEditing(null); }} title={editing ? 'Edit User' : 'Add User'}>
+      <Modal isOpen={modal} onClose={() => { setModal(false); setEditing(null); }} title={editing ? 'Edit User' : 'Add User'} busy={save.isPending}>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="label">Full Name *</label>
@@ -385,13 +395,13 @@ export default function SettingsPage() {
           )}
           <div className="flex justify-end gap-3 pt-2">
             <button type="button" onClick={() => setModal(false)} className="px-4 py-2 border border-gray-200 rounded-lg text-sm">Cancel</button>
-            <button type="submit" disabled={save.isPending} className="btn-primary text-sm py-2">Save</button>
+            <LoadingButton type="submit" loading={save.isPending} loadingText="Saving…" className="btn-primary text-sm py-2">Save</LoadingButton>
           </div>
         </form>
       </Modal>
 
       {/* Change Password Modal */}
-      <Modal isOpen={pwModal} onClose={() => setPwModal(false)} title="Change Password" size="sm">
+      <Modal isOpen={pwModal} onClose={() => setPwModal(false)} title="Change Password" size="sm" busy={changePw.isPending}>
         <form onSubmit={handlePwSubmit} className="space-y-4">
           <div>
             <label className="label">Current Password</label>
@@ -403,7 +413,7 @@ export default function SettingsPage() {
           </div>
           <div className="flex justify-end gap-3 pt-2">
             <button type="button" onClick={() => setPwModal(false)} className="px-4 py-2 border border-gray-200 rounded-lg text-sm">Cancel</button>
-            <button type="submit" disabled={changePw.isPending} className="btn-primary text-sm py-2">Update</button>
+            <LoadingButton type="submit" loading={changePw.isPending} loadingText="Updating…" className="btn-primary text-sm py-2">Update</LoadingButton>
           </div>
         </form>
       </Modal>
@@ -414,7 +424,7 @@ export default function SettingsPage() {
 /** Super-Admin-only recruitment rules (SiteConfig "recruitment"). */
 function RecruitmentRules() {
   const qc = useQueryClient();
-  const { data } = useQuery<{ lockShortlisted: boolean }>({
+  const { data, isLoading: rulesLoading } = useQuery<{ lockShortlisted: boolean }>({
     queryKey: ['recruitment-settings'],
     queryFn: () => api.get('/recruitment-settings').then(r => r.data),
   });
@@ -429,7 +439,7 @@ function RecruitmentRules() {
   const on = !!data?.lockShortlisted;
 
   return (
-    <div className="bg-white rounded-xl border border-gray-100 p-6">
+    <div data-tour="settings-shortlist-lock" className="bg-white rounded-xl border border-gray-100 p-6">
       <div className="flex items-start justify-between gap-4">
         <div className="flex items-start gap-2">
           <div className="w-8 h-8 bg-primary-50 rounded-lg flex items-center justify-center shrink-0">
@@ -445,8 +455,11 @@ function RecruitmentRules() {
         </div>
         <button type="button" role="switch" aria-checked={on} disabled={!data || save.isPending}
           onClick={() => save.mutate(!on)}
-          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${on ? 'bg-emerald-500' : 'bg-gray-300'}`}>
-          <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${on ? 'translate-x-5' : 'translate-x-0.5'}`} />
+          aria-busy={(rulesLoading || save.isPending) || undefined}
+          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 disabled:cursor-wait ${on ? 'bg-emerald-500' : 'bg-gray-300'}`}>
+          <span className={`flex items-center justify-center h-5 w-5 transform rounded-full bg-white shadow transition-transform ${on ? 'translate-x-5' : 'translate-x-0.5'}`}>
+            {(rulesLoading || save.isPending) && <Spinner size={11} />}
+          </span>
         </button>
       </div>
     </div>

@@ -58,7 +58,7 @@ export const FOOTER_FIELDS: Field[] = [
   { key: 'logoArabic',  type: 'text',     label: 'Arabic name' },
   { key: 'logoImage',   type: 'image',    label: 'Logo image', hint: 'Shown on a dark background' },
   { key: 'description', type: 'textarea', label: 'Short description' },
-  { key: 'showFlagStripe', type: 'toggle', label: 'Show UAE flag stripe on top' },
+  { key: 'showFlagStripe', type: 'toggle', label: 'Show gold accent stripe on top' },
   h('Call-to-action band'),
   { key: 'ctaEnabled', type: 'toggle', label: 'Show the band above the footer' },
   { key: 'ctaTitle',   type: 'text',   label: 'Title', showIf: { key: 'ctaEnabled', equals: [true] } },

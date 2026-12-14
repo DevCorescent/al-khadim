@@ -10,6 +10,7 @@ import {
 import YouTubeEmbed from '@/components/YouTubeEmbed';
 import CandidateDocumentRequests from '@/components/CandidateDocumentRequests';
 import CandidateInterviewCredentials from '@/components/CandidateInterviewCredentials';
+import { Skeleton, StatSkeleton } from '@/components/ui/Loaders';
 
 const STATUS_LABELS: Record<string, { label: string; color: string; icon: any }> = {
   NEW:                  { label: 'Applied',            color: 'bg-blue-100 text-blue-700',   icon: Clock },
@@ -36,7 +37,7 @@ function StatusBadge({ status }: { status: string }) {
 export default function CandidateDashboard() {
   const { candidate, accessToken, refreshProfile } = useCandidateAuth();
 
-  const { data: profile } = useQuery({
+  const { data: profile, isLoading: profileLoading } = useQuery({
     queryKey: ['candidate-me'],
     queryFn: () => candidateApi(accessToken!).get('/api/candidate-auth/me').then(r => r.data),
     enabled: !!accessToken,
@@ -83,9 +84,10 @@ export default function CandidateDashboard() {
       </div>
 
       {/* Stats */}
+      {profileLoading ? <StatSkeleton className="mb-6" /> : (
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
         {stats.map(({ label, value, icon: Icon, color }) => (
-          <div key={label} className="bg-white rounded-2xl border border-gray-200 p-4">
+          <div key={label} className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-4">
             <div className={`w-9 h-9 rounded-xl flex items-center justify-center mb-3 ${color}`}>
               <Icon size={18} />
             </div>
@@ -94,14 +96,15 @@ export default function CandidateDashboard() {
           </div>
         ))}
       </div>
+      )}
 
-      <div className="grid lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Applications list */}
         <div className="lg:col-span-2 space-y-4">
           {/* Interview logins first: they are time-limited and the most urgent thing here. */}
           <CandidateInterviewCredentials />
           {/* Intro video */}
-          <div className="bg-white rounded-2xl border border-gray-200 p-4">
+          <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-4">
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
                 <PlayCircle size={14} className="text-primary-400" /> Intro Video
@@ -129,8 +132,21 @@ export default function CandidateDashboard() {
             </Link>
           </div>
 
-          {apps.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-gray-200 p-8 text-center">
+          {profileLoading ? (
+            <div className="space-y-2" aria-busy>
+              {[0, 1, 2].map(i => (
+                <div key={i} className="bg-white/80 rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-4 flex items-start justify-between gap-3">
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <Skeleton className="h-3.5 w-1/2" />
+                    <Skeleton className="h-3 w-1/3" />
+                    <Skeleton className="h-2.5 w-20" />
+                  </div>
+                  <Skeleton className="h-6 w-20 rounded-full shrink-0" />
+                </div>
+              ))}
+            </div>
+          ) : apps.length === 0 ? (
+            <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-8 text-center">
               <Briefcase size={28} className="text-gray-300 mx-auto mb-3" />
               <p className="text-sm font-semibold text-gray-700 mb-1">No applications yet</p>
               <p className="text-xs text-gray-400 mb-4">Browse open positions and apply</p>
@@ -139,7 +155,7 @@ export default function CandidateDashboard() {
           ) : (
             <div className="space-y-2">
               {apps.slice(0, 5).map((app: any) => (
-                <div key={app.id} className="bg-white rounded-2xl border border-gray-200 p-4 flex items-start justify-between gap-3">
+                <div key={app.id} className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-4 flex items-start justify-between gap-3">
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-semibold text-gray-900 truncate">{app.job?.title}</p>
                     <p className="text-xs text-gray-500 mt-0.5">{app.job?.client?.companyName || 'Al Khadim Client'}</p>
@@ -186,7 +202,7 @@ export default function CandidateDashboard() {
         {/* Right column */}
         <div className="space-y-4">
           {/* Profile completeness */}
-          <div className="bg-white rounded-2xl border border-gray-200 p-5">
+          <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-5">
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-sm font-bold text-gray-900">Profile Strength</h3>
               <span className={`text-sm font-bold ${completeness >= 80 ? 'text-emerald-500' : completeness >= 50 ? 'text-amber-500' : 'text-red-500'}`}>
@@ -224,7 +240,7 @@ export default function CandidateDashboard() {
           </div>
 
           {/* Quick actions */}
-          <div className="bg-white rounded-2xl border border-gray-200 p-5">
+          <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-5">
             <h3 className="text-sm font-bold text-gray-900 mb-3">Quick Actions</h3>
             <div className="space-y-2">
               <Link href="/candidate/profile" className="flex items-center gap-2.5 text-sm text-gray-700 hover:text-primary-500 py-2 border-b border-gray-50 transition-colors">

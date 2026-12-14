@@ -11,6 +11,7 @@ import { useMutation } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { Building2, Eye, EyeOff, KeyRound, Mail, ShieldCheck, User } from 'lucide-react';
 import { useClientAuth, clientApi } from '@/lib/clientAuth';
+import { Spinner } from '@/components/ui/Loaders';
 
 export default function CompanySettingsPage() {
   const { accessToken, clientUser } = useClientAuth();
@@ -46,7 +47,7 @@ export default function CompanySettingsPage() {
       <h1 className="text-xl font-bold text-gray-900 mb-5">Account Settings</h1>
 
       {/* Who you're signed in as */}
-      <div className="bg-white rounded-2xl border border-gray-200 p-5 mb-5">
+      <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-5 mb-5">
         <h2 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-4">Your Account</h2>
         <dl className="space-y-3">
           <div className="flex items-center gap-3">
@@ -74,7 +75,7 @@ export default function CompanySettingsPage() {
       </div>
 
       {/* Password */}
-      <form onSubmit={submit} className="bg-white rounded-2xl border border-gray-200 p-5">
+      <form onSubmit={submit} className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-5">
         <h2 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-4 flex items-center gap-1.5">
           <KeyRound size={13} /> Change Password
         </h2>
@@ -137,7 +138,7 @@ export default function CompanySettingsPage() {
 
         <div className="flex items-center gap-3 mt-5">
           <button type="submit" disabled={!canSubmit} className="btn-primary text-sm py-2.5 disabled:opacity-50">
-            {pwMutation.isPending ? 'Saving…' : 'Change Password'}
+            {pwMutation.isPending ? <><Spinner size={14} onDark /> Saving…</> : 'Change Password'}
           </button>
           <p className="text-[11px] text-gray-400 flex items-center gap-1.5">
             <ShieldCheck size={12} /> Signs out your other devices.

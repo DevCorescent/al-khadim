@@ -4,6 +4,8 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { useCan } from '@/lib/auth';
+import { useCurrency } from '@/lib/useSettings';
 import toast from 'react-hot-toast';
 import {
   ArrowLeft, User, Briefcase, GraduationCap, Globe, MapPin, Phone, Mail,
@@ -12,6 +14,7 @@ import {
   Download, Ban, PlayCircle,
 } from 'lucide-react';
 import ShareProfileModal from '@/components/admin/ShareProfileModal';
+import { PageSkeleton, Spinner, TableSkeleton } from '@/components/ui/Loaders';
 import YouTubeEmbed from '@/components/YouTubeEmbed';
 import { isValidYouTubeUrl } from '@/lib/youtube';
 import CandidateTrackingPanel from '@/components/admin/CandidateTrackingPanel';
@@ -107,6 +110,10 @@ function EditHistoryItem({ entry }: { entry: any }) {
 }
 
 export default function CandidateDetailPage() {
+  const cur = useCurrency();
+  // Editing and sharing need candidates.edit, deleting candidates.delete (as the API checks).
+  const can = useCan();
+  const canEdit = can('candidates', 'edit');
   const { id } = useParams<{ id: string }>();
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -162,7 +169,7 @@ export default function CandidateDetailPage() {
     onError: (e: any) => toast.error(e.response?.data?.error || 'Failed to delete'),
   });
 
-  const { data: shares } = useQuery({
+  const { data: shares, isLoading: sharesLoading } = useQuery({
     queryKey: ['profile-shares', id],
     queryFn: () => api.get('/profile-shares', { params: { candidateId: id, limit: 50 } }).then(r => r.data.data),
     enabled: !!id,
@@ -190,12 +197,7 @@ export default function CandidateDetailPage() {
   }
 
   if (isLoading) {
-    return (
-      <div className="p-8 text-center text-gray-400">
-        <div className="w-8 h-8 border-2 border-primary-300 border-t-primary-500 rounded-full animate-spin mx-auto mb-3" />
-        Loading candidate…
-      </div>
-    );
+    return <div className="w-full p-4 sm:p-6"><PageSkeleton variant="detail" /></div>;
   }
 
   if (!candidate) return <div className="p-8 text-center text-red-500">Candidate not found</div>;
@@ -205,7 +207,7 @@ export default function CandidateDetailPage() {
   return (
     <div className="w-full p-4 sm:p-6">
       {/* Header */}
-      <div className="flex items-center gap-3 mb-6">
+      <div className="flex flex-wrap items-center gap-3 mb-6">
         <Link href="/admin/candidates" className="p-2 rounded-xl hover:bg-gray-100 text-gray-500 transition-colors">
           <ArrowLeft size={18} />
         </Link>
@@ -220,44 +222,44 @@ export default function CandidateDetailPage() {
             {c.headline && <p className="text-sm text-gray-500 truncate">{c.headline}</p>}
           </div>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
           <span className={`text-xs font-bold px-3 py-1 rounded-full ${STATUS_COLORS[c.status] || 'bg-gray-100 text-gray-600'}`}>{c.status}</span>
           {c.isPublic ? (
             <span className="flex items-center gap-1 text-xs text-emerald-600 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full font-semibold"><Eye size={10} /> Public</span>
           ) : (
             <span className="flex items-center gap-1 text-xs text-gray-500 bg-gray-100 border border-gray-200 px-2.5 py-1 rounded-full font-semibold"><EyeOff size={10} /> Private</span>
           )}
-          {!editing ? (
+          {!editing ? (canEdit && (
             <>
-              <button onClick={() => setShareModalOpen(true)} className="flex items-center gap-1.5 bg-emerald-500 text-white text-xs font-bold px-3 py-1.5 rounded-xl hover:bg-emerald-600 transition-colors">
+              <button data-tour="candidate-share" onClick={() => setShareModalOpen(true)} className="flex items-center gap-1.5 bg-emerald-500 text-white text-xs font-bold px-3 py-1.5 rounded-xl hover:bg-emerald-600 transition-colors">
                 <Share2 size={12} /> Share Profile
               </button>
-              <button onClick={() => setEditing(true)} className="flex items-center gap-1.5 bg-primary-400 text-white text-xs font-bold px-3 py-1.5 rounded-xl hover:bg-primary-500 transition-colors">
+              <button data-tour="candidate-edit" onClick={() => setEditing(true)} className="flex items-center gap-1.5 bg-primary-400 text-white text-xs font-bold px-3 py-1.5 rounded-xl hover:bg-primary-500 transition-colors">
                 <Edit3 size={12} /> Edit
               </button>
             </>
-          ) : (
+          )) : (
             <div className="flex gap-1.5">
-              <button onClick={handleSave} disabled={saveMutation.isPending} className="flex items-center gap-1.5 bg-emerald-500 text-white text-xs font-bold px-3 py-1.5 rounded-xl hover:bg-emerald-600 transition-colors disabled:opacity-60">
-                <Save size={12} /> {saveMutation.isPending ? 'Saving…' : 'Save'}
+              <button data-tour="candidate-save" onClick={handleSave} disabled={saveMutation.isPending} className="flex items-center gap-1.5 bg-emerald-500 text-white text-xs font-bold px-3 py-1.5 rounded-xl hover:bg-emerald-600 transition-colors disabled:opacity-60">
+                {saveMutation.isPending ? <Spinner size={12} onDark /> : <Save size={12} />} {saveMutation.isPending ? 'Saving…' : 'Save'}
               </button>
               <button onClick={() => setEditing(false)} className="flex items-center gap-1.5 bg-gray-100 text-gray-600 text-xs font-bold px-3 py-1.5 rounded-xl hover:bg-gray-200 transition-colors">
                 <X size={12} /> Cancel
               </button>
             </div>
           )}
-          <button onClick={() => { if (confirm('Delete this candidate permanently?')) deleteMutation.mutate(); }}
-            className="p-1.5 text-red-500 hover:bg-red-50 rounded-xl transition-colors">
-            <Trash2 size={14} />
-          </button>
+          {can('candidates', 'delete') && <button data-tour="candidate-delete" disabled={deleteMutation.isPending} onClick={() => { if (confirm('Delete this candidate permanently?')) deleteMutation.mutate(); }}
+            className="p-1.5 text-red-500 hover:bg-red-50 rounded-xl transition-colors disabled:opacity-60">
+            {deleteMutation.isPending ? <Spinner size={14} /> : <Trash2 size={14} />}
+          </button>}
         </div>
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-1 mb-5 bg-gray-100 rounded-xl p-1 w-fit">
+      <div data-tour="candidate-tabs" className="flex gap-1 mb-5 bg-gray-100 rounded-xl p-1 w-fit max-w-full overflow-x-auto">
         {validTabs.map(t => (
           <button key={t} onClick={() => setTab(t)}
-            className={`text-xs font-semibold px-4 py-1.5 rounded-lg capitalize transition-all ${tab === t ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>
+            className={`shrink-0 whitespace-nowrap text-xs font-semibold px-4 py-1.5 rounded-lg capitalize transition-all ${tab === t ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>
             {t}
             {t === 'history' && c.editHistory?.length > 0 && (
               <span className="ml-1 bg-primary-100 text-primary-600 px-1.5 rounded-full text-[10px]">{c.editHistory.length}</span>
@@ -332,8 +334,8 @@ export default function CandidateDetailPage() {
                   <input className="input text-sm" value={form.nationality} onChange={e => setForm(f => ({ ...f, nationality: e.target.value }))} placeholder="Nationality" />
                   <input className="input text-sm" value={form.currentLocation} onChange={e => setForm(f => ({ ...f, currentLocation: e.target.value }))} placeholder="Location" />
                   <input className="input text-sm" type="number" value={form.experience} onChange={e => setForm(f => ({ ...f, experience: e.target.value }))} placeholder="Experience (yrs)" />
-                  <input className="input text-sm" type="number" value={form.currentSalary} onChange={e => setForm(f => ({ ...f, currentSalary: e.target.value }))} placeholder="Current Salary (AED)" />
-                  <input className="input text-sm" type="number" value={form.expectedSalary} onChange={e => setForm(f => ({ ...f, expectedSalary: e.target.value }))} placeholder="Expected Salary (AED)" />
+                  <input className="input text-sm" type="number" value={form.currentSalary} onChange={e => setForm(f => ({ ...f, currentSalary: e.target.value }))} placeholder={`Current Salary (${cur})`} />
+                  <input className="input text-sm" type="number" value={form.expectedSalary} onChange={e => setForm(f => ({ ...f, expectedSalary: e.target.value }))} placeholder={`Expected Salary (${cur})`} />
                   <div className="flex items-center gap-2">
                     <input type="checkbox" id="isPublic" checked={form.isPublic} onChange={e => setForm(f => ({ ...f, isPublic: e.target.checked }))} />
                     <label htmlFor="isPublic" className="text-sm text-gray-700">Visible on public page</label>
@@ -353,8 +355,8 @@ export default function CandidateDetailPage() {
                     ['Nationality', c.nationality],
                     ['Visa Status', c.visaStatus],
                     ['Experience', c.experience ? `${c.experience} yrs` : null],
-                    ['Current Salary', c.currentSalary ? `AED ${c.currentSalary.toLocaleString()}` : null],
-                    ['Expected Salary', c.expectedSalary ? `AED ${c.expectedSalary.toLocaleString()}` : null],
+                    ['Current Salary', c.currentSalary ? `${cur} ${c.currentSalary.toLocaleString()}` : null],
+                    ['Expected Salary', c.expectedSalary ? `${cur} ${c.expectedSalary.toLocaleString()}` : null],
                     ['Source', c.source],
                   ].map(([label, val]) => val ? (
                     <div key={label as string} className="flex justify-between">
@@ -553,7 +555,7 @@ export default function CandidateDetailPage() {
 
       {/* ── DOCUMENTS TAB ── */}
       {tab === 'documents' && (
-        <div className="space-y-5">
+        <div data-tour="candidate-documents" className="space-y-5">
           <div className="space-y-3">
             <div>
               <h2 className="text-base font-bold text-gray-900">Uploaded Documents</h2>
@@ -592,11 +594,11 @@ export default function CandidateDetailPage() {
               <h2 className="text-base font-bold text-gray-900">Profile Shares</h2>
               <p className="text-xs text-gray-400 mt-0.5">Companies this candidate's profile has been shared with</p>
             </div>
-            <button onClick={() => setShareModalOpen(true)} className="flex items-center gap-1.5 bg-emerald-500 text-white text-xs font-bold px-3 py-1.5 rounded-xl hover:bg-emerald-600 transition-colors">
+            {canEdit && <button onClick={() => setShareModalOpen(true)} className="flex items-center gap-1.5 bg-emerald-500 text-white text-xs font-bold px-3 py-1.5 rounded-xl hover:bg-emerald-600 transition-colors">
               <Share2 size={12} /> Share Profile
-            </button>
+            </button>}
           </div>
-          {(shares || []).length === 0 ? (
+          {sharesLoading ? <TableSkeleton rows={3} cols={3} header={false} /> : (shares || []).length === 0 ? (
             <div className="bg-white rounded-2xl border border-gray-200 p-10 text-center">
               <Share2 size={28} className="text-gray-300 mx-auto mb-3" />
               <p className="text-sm font-semibold text-gray-600">Not shared with any company yet</p>
@@ -615,9 +617,10 @@ export default function CandidateDetailPage() {
                     {s.status !== 'WITHDRAWN' && (
                       <button
                         onClick={(e) => { e.preventDefault(); if (confirm('Withdraw this share? The company will no longer be able to view it.')) withdrawMutation.mutate(s.id); }}
+                        disabled={withdrawMutation.isPending && withdrawMutation.variables === s.id}
                         className="p-1.5 text-red-400 hover:bg-red-50 rounded-lg transition-colors" title="Withdraw"
                       >
-                        <Ban size={13} />
+                        {withdrawMutation.isPending && withdrawMutation.variables === s.id ? <Spinner size={13} /> : <Ban size={13} />}
                       </button>
                     )}
                   </div>
@@ -630,7 +633,7 @@ export default function CandidateDetailPage() {
 
       {/* ── TRACKING TAB ── */}
       {tab === 'tracking' && (
-        <div>
+        <div data-tour="candidate-tracking">
           <div className="mb-4">
             <h2 className="text-base font-bold text-gray-900">Industry Tracking</h2>
             <p className="text-xs text-gray-400 mt-0.5">Track this candidate against the SOP/KPI checklist for their placement industry</p>

@@ -193,7 +193,7 @@ export default function Canvas(props: CanvasProps) {
   );
 
   return (
-    <div ref={scrollRef} className="flex-1 min-w-0 overflow-auto bg-[#e7eaee] [background-image:radial-gradient(#cfd5dc_1px,transparent_1px)] [background-size:18px_18px]"
+    <div data-tour="page-editor-canvas" ref={scrollRef} className="flex-1 min-w-0 overflow-auto bg-[#e7eaee] [background-image:radial-gradient(#cfd5dc_1px,transparent_1px)] [background-size:18px_18px]"
       onMouseLeave={() => onHover(null)}
       onClick={e => { if (e.target === e.currentTarget) onSelect(null); }}>
       <div className="mx-auto py-6" style={{ width: width * scale + 0, minHeight: '100%' }}

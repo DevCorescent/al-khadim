@@ -19,6 +19,13 @@ const HEIGHTS: Record<string, string> = {
   screen: 'min-h-[max(640px,100svh)]',
 };
 
+/** Where the floating highlight cards sit over the photo. */
+const HIGHLIGHT_POS: React.CSSProperties[] = [
+  { top: '30%', right: '22%' },
+  { top: '50%', right: '6%' },
+  { bottom: '20%', right: '28%' },
+];
+
 function rgba(hex: string, o: number) {
   let h = String(hex || '').trim().replace('#', '');
   if (h.length === 3) h = h.split('').map(c => c + c).join('');
@@ -55,6 +62,10 @@ export default function HeroSlider({ s }: { s: HomeSection }) {
   const playing = autoplay && !userPaused && !(s.pauseOnHover !== false && hovered);
   const overlay = clamp(s.overlayOpacity, 0, 100, 70) / 100;
   const oc = s.overlayColor || '#06140D';
+  /** Light: bright photography behind a white wash with dark text. Dark: the original night overlay. */
+  const light = s.heroTone === 'light';
+  const wash = Math.min(0.97, Math.max(0.6, overlay + 0.2));
+  const highlights = (Array.isArray(s.highlights) ? s.highlights : []).filter((h: any) => h?.value || h?.label).slice(0, 3);
 
   // Keep the index valid while slides are added or removed in the builder.
   useEffect(() => { if (active >= count) setActive(0); }, [active, count]);
@@ -119,8 +130,15 @@ export default function HeroSlider({ s }: { s: HomeSection }) {
     <section
       data-hp-section={s.id} id={s.anchor || undefined}
       aria-roledescription="carousel" aria-label="Highlights"
-      className={`relative z-10 isolate overflow-hidden bg-hp-ink text-white flex ${HEIGHTS[s.height] || HEIGHTS.tall}`}
-      onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
+      className={`relative z-10 isolate overflow-hidden flex ${light ? 'hp-hero-light bg-hp-sand text-hp-text' : 'bg-hp-ink text-white'} ${HEIGHTS[s.height] || HEIGHTS.tall}`}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={e => { setHovered(false); e.currentTarget.style.setProperty('--px', '0'); e.currentTarget.style.setProperty('--py', '0'); }}
+      onMouseMove={e => {
+        // Parallax depth for the floating cards: -1..1 from the hero's centre.
+        const r = e.currentTarget.getBoundingClientRect();
+        e.currentTarget.style.setProperty('--px', (((e.clientX - r.left) / r.width) * 2 - 1).toFixed(3));
+        e.currentTarget.style.setProperty('--py', (((e.clientY - r.top) / r.height) * 2 - 1).toFixed(3));
+      }}
       onKeyDown={e => { if (e.key === 'ArrowRight') next(); if (e.key === 'ArrowLeft') back(); }}
       onTouchStart={e => { touchX.current = e.touches[0].clientX; }}
       onTouchEnd={e => {
@@ -155,18 +173,37 @@ export default function HeroSlider({ s }: { s: HomeSection }) {
             </div>
           );
         })}
-        {/* Readability: a directional wash plus a darker floor for the controls. */}
-        <div className="absolute inset-0 z-[3] pointer-events-none transition-[background] duration-700" style={{
-          background: center(slides[cur])
-            ? `radial-gradient(ellipse at center, ${rgba(oc, overlay * 0.75)} 0%, ${rgba(oc, overlay)} 100%)`
-            : `linear-gradient(90deg, ${rgba(oc, overlay)} 0%, ${rgba(oc, overlay * 0.85)} 38%, ${rgba(oc, overlay * 0.35)} 75%, ${rgba(oc, overlay * 0.2)} 100%)`,
-        }} />
-        <div className="absolute inset-x-0 bottom-0 h-1/3 z-[3] pointer-events-none bg-gradient-to-t from-hp-ink/70 to-transparent" />
-        <div className="absolute inset-0 z-[3] hp-pattern opacity-[0.04] pointer-events-none" />
+        {light ? (
+          <>
+            {/* Readability: a white wash from the text side, leaving the photo bright on the other. */}
+            <div className="md:hidden absolute inset-0 z-[3] pointer-events-none" style={{
+              background: `linear-gradient(180deg, rgba(255,255,255,${wash * 0.88}) 0%, rgba(255,255,255,${wash * 0.8}) 55%, rgba(255,255,255,${wash * 0.2}) 100%)`,
+            }} />
+            <div className="hidden md:block absolute inset-0 z-[3] pointer-events-none transition-[background] duration-700" style={{
+              background: center(slides[cur])
+                ? `radial-gradient(ellipse at center, rgba(255,255,255,${wash}) 0%, rgba(255,255,255,${wash * 0.82}) 55%, rgba(255,255,255,${wash * 0.4}) 100%)`
+                : `linear-gradient(90deg, rgba(255,255,255,${wash}) 0%, rgba(255,255,255,${wash * 0.94}) 34%, rgba(255,255,255,${wash * 0.55}) 54%, rgba(255,255,255,0) 76%)`,
+            }} />
+            <div className="absolute inset-x-0 top-0 h-40 z-[3] pointer-events-none bg-gradient-to-b from-white/70 to-transparent" />
+            <div className="absolute inset-x-0 bottom-0 h-28 z-[3] pointer-events-none bg-gradient-to-t from-hp-sand/80 to-transparent" />
+            <div className="absolute inset-0 z-[3] hp-pattern-dark hp-drift opacity-[0.035] pointer-events-none [mask-image:linear-gradient(90deg,#000,transparent_60%)]" />
+          </>
+        ) : (
+          <>
+            {/* Readability: a directional wash plus a darker floor for the controls. */}
+            <div className="absolute inset-0 z-[3] pointer-events-none transition-[background] duration-700" style={{
+              background: center(slides[cur])
+                ? `radial-gradient(ellipse at center, ${rgba(oc, overlay * 0.75)} 0%, ${rgba(oc, overlay)} 100%)`
+                : `linear-gradient(90deg, ${rgba(oc, overlay)} 0%, ${rgba(oc, overlay * 0.85)} 38%, ${rgba(oc, overlay * 0.35)} 75%, ${rgba(oc, overlay * 0.2)} 100%)`,
+            }} />
+            <div className="absolute inset-x-0 bottom-0 h-1/3 z-[3] pointer-events-none bg-gradient-to-t from-hp-ink/70 to-transparent" />
+            <div className="absolute inset-0 z-[3] hp-pattern opacity-[0.04] pointer-events-none" />
+          </>
+        )}
       </div>
 
       {/* Content */}
-      <ToneProvider value="dark">
+      <ToneProvider value={light ? 'light' : 'dark'}>
         <div className="relative z-10 w-full max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-10 pt-[132px] md:pt-[176px] lg:pt-[196px] pb-20 lg:pb-28 flex flex-col justify-center">
           <div className="grid">
             {slides.map((x: any, i: number) => {
@@ -178,19 +215,26 @@ export default function HeroSlider({ s }: { s: HomeSection }) {
                   {/* Re-keyed per activation so the entrance animation replays every time. */}
                   <div key={on ? `on-${cur}-${prev}` : 'off'} className="hp-tx-items">
                     {x.eyebrow ? (
-                      <p className={`inline-flex items-center gap-2.5 text-[11px] sm:text-xs font-semibold uppercase tracking-[0.28em] text-hp-gold mb-5 ${center(x) ? 'justify-center' : ''}`}>
-                        <span aria-hidden className="w-7 h-[2px] bg-hp-gold" />{x.eyebrow}
-                      </p>
+                      light ? (
+                        <p className={`inline-flex items-center gap-2.5 rounded-full bg-white/90 ring-1 ring-hp-text/10 shadow-sm backdrop-blur pl-1.5 pr-4 py-1.5 mb-6 text-[11px] sm:text-xs font-semibold tracking-wide text-hp-text ${center(x) ? 'justify-center' : ''}`}>
+                          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-hp-ink ring-1 ring-hp-gold/40 shrink-0" aria-hidden><span className="h-1.5 w-1.5 rotate-45 bg-hp-gold" /></span>
+                          {x.eyebrow}
+                        </p>
+                      ) : (
+                        <p className={`inline-flex items-center gap-2.5 text-[11px] sm:text-xs font-semibold uppercase tracking-[0.28em] text-hp-gold mb-5 ${center(x) ? 'justify-center' : ''}`}>
+                          <span aria-hidden className="w-7 h-[2px] bg-hp-gold" />{x.eyebrow}
+                        </p>
+                      )
                     ) : <span />}
-                    <H className="font-semibold leading-[1.05] text-white" style={{ fontSize: 'clamp(2.25rem, 4.8vw, 4.4rem)' }}>
+                    <H className={`font-semibold leading-[1.05] tracking-[-0.02em] ${light ? 'text-hp-text' : 'text-white'}`} style={{ fontSize: 'clamp(2.25rem, 4.8vw, 4.4rem)' }}>
                       <RichTitle text={x.headline} />
                     </H>
                     {x.subheadline ? (
-                      <p className={`mt-5 text-[15px] sm:text-lg leading-relaxed text-white/75 max-w-2xl ${center(x) ? 'mx-auto' : ''}`}>{x.subheadline}</p>
+                      <p className={`mt-5 text-[15px] sm:text-lg leading-relaxed max-w-2xl ${light ? 'text-hp-text/70' : 'text-white/75'} ${center(x) ? 'mx-auto' : ''}`}>{x.subheadline}</p>
                     ) : <span />}
                     <div className={`mt-8 flex flex-col sm:flex-row gap-3 ${center(x) ? 'sm:justify-center' : ''}`}>
-                      <HpButton href={x.cta1Href} label={x.cta1Label} variant="gold" className="!rounded-full !px-6 !py-3 !text-[13.5px]" />
-                      <HpButton href={x.cta2Href} label={x.cta2Label} variant="outline" arrow={false} className="!rounded-full !px-6 !py-3 !text-[13.5px] backdrop-blur-sm bg-white/5" />
+                      <HpButton href={x.cta1Href} label={x.cta1Label} variant={light ? 'primary' : 'gold'} className="hp-shine !rounded-full !px-7 !py-3.5 !text-[14px]" />
+                      <HpButton href={x.cta2Href} label={x.cta2Label} variant="outline" arrow={false} className={`!rounded-full !px-7 !py-3.5 !text-[14px] backdrop-blur-sm ${light ? 'bg-white/80 shadow-sm' : 'bg-white/5'}`} />
                     </div>
                   </div>
                 </div>
@@ -208,16 +252,16 @@ export default function HeroSlider({ s }: { s: HomeSection }) {
                     const label = `Go to slide ${i + 1}`;
                     if (s.indicators === 'dots') {
                       return <button key={i} type="button" role="tab" aria-selected={on} aria-label={label} onClick={() => go(i)}
-                        className={`h-2 rounded-full transition-all duration-500 ${on ? 'w-7 bg-hp-gold' : 'w-2 bg-white/35 hover:bg-white/60'}`} />;
+                        className={`h-2 rounded-full transition-all duration-500 ${on ? 'w-7 bg-hp-gold' : light ? 'w-2 bg-hp-text/20 hover:bg-hp-text/40' : 'w-2 bg-white/35 hover:bg-white/60'}`} />;
                     }
                     if (s.indicators === 'numbers') {
                       return <button key={i} type="button" role="tab" aria-selected={on} aria-label={label} onClick={() => go(i)}
-                        className={`text-[12px] font-semibold tabular-nums px-1 transition-colors ${on ? 'text-hp-gold' : 'text-white/45 hover:text-white'}`}>{String(i + 1).padStart(2, '0')}</button>;
+                        className={`text-[12px] font-semibold tabular-nums px-1 transition-colors ${on ? 'text-hp-gold' : light ? 'text-hp-text/45 hover:text-hp-text' : 'text-white/45 hover:text-white'}`}>{String(i + 1).padStart(2, '0')}</button>;
                     }
                     return (
                       <button key={i} type="button" role="tab" aria-selected={on} aria-label={label} onClick={() => go(i)} className="group py-2">
-                        <span className="block relative w-8 sm:w-12 h-[3px] rounded-full bg-white/25 overflow-hidden group-hover:bg-white/40 transition-colors">
-                          {on && <span key={`bar-${cur}`} className="hp-progress-bar absolute inset-y-0 left-0 bg-hp-gold rounded-full"
+                        <span className={`block relative w-8 sm:w-12 h-[3px] rounded-full overflow-hidden transition-colors ${light ? 'bg-hp-text/15 group-hover:bg-hp-text/30' : 'bg-white/25 group-hover:bg-white/40'}`}>
+                          {on && <span key={`bar-${cur}`} className={`hp-progress-bar absolute inset-y-0 left-0 rounded-full ${light ? 'bg-hp-primary' : 'bg-hp-gold'}`}
                             style={{ width: autoplay ? undefined : '100%', animation: autoplay ? `hpProgress ${interval}ms linear both` : undefined, animationPlayState: playing ? 'running' : 'paused' }} />}
                         </span>
                       </button>
@@ -231,22 +275,22 @@ export default function HeroSlider({ s }: { s: HomeSection }) {
                   style={{ animation: `hpTimer ${interval}ms linear both`, animationPlayState: playing ? 'running' : 'paused' }}
                   onAnimationEnd={next} />
               )}
-              <span className="hidden sm:inline text-[12px] font-semibold tabular-nums text-white/55">
-                <span className="text-white">{String(cur + 1).padStart(2, '0')}</span> / {String(count).padStart(2, '0')}
+              <span className={`hidden sm:inline text-[12px] font-semibold tabular-nums ${light ? 'text-hp-text/45' : 'text-white/55'}`}>
+                <span className={light ? 'text-hp-text' : 'text-white'}>{String(cur + 1).padStart(2, '0')}</span> / {String(count).padStart(2, '0')}
               </span>
               <div className="flex items-center gap-2">
                 {autoplay && (
                   <button type="button" onClick={() => setUserPaused(p => !p)} aria-label={userPaused ? 'Play slideshow' : 'Pause slideshow'}
-                    className="grid place-items-center w-9 h-9 rounded-full ring-1 ring-white/25 text-white/80 hover:bg-white hover:text-hp-ink transition-colors">
+                    className={`grid place-items-center w-9 h-9 rounded-full ring-1 transition-colors ${light ? 'bg-white/70 ring-hp-text/15 text-hp-text/70 hover:bg-hp-ink hover:text-white' : 'ring-white/25 text-white/80 hover:bg-white hover:text-hp-ink'}`}>
                     {userPaused ? <Play size={14} /> : <Pause size={14} />}
                   </button>
                 )}
                 {s.showArrows !== false && (
                   <>
                     <button type="button" onClick={back} aria-label="Previous slide"
-                      className="grid place-items-center w-9 h-9 rounded-full ring-1 ring-white/25 text-white hover:bg-white hover:text-hp-ink transition-colors"><ArrowLeft size={15} /></button>
+                      className={`grid place-items-center w-9 h-9 rounded-full ring-1 transition-colors ${light ? 'bg-white/70 ring-hp-text/15 text-hp-text hover:bg-hp-ink hover:text-white' : 'ring-white/25 text-white hover:bg-white hover:text-hp-ink'}`}><ArrowLeft size={15} /></button>
                     <button type="button" onClick={next} aria-label="Next slide"
-                      className="grid place-items-center w-9 h-9 rounded-full bg-hp-gold text-hp-ink hover:brightness-110 transition"><ArrowRight size={15} /></button>
+                      className={`grid place-items-center w-9 h-9 rounded-full transition ${light ? 'bg-hp-primary text-white hover:bg-hp-primary-dark' : 'bg-hp-gold text-hp-ink hover:brightness-110'}`}><ArrowRight size={15} /></button>
                   </>
                 )}
               </div>
@@ -254,10 +298,10 @@ export default function HeroSlider({ s }: { s: HomeSection }) {
           )}
 
           {badges.length > 0 && (
-            <ul className="hidden lg:flex flex-wrap gap-x-8 gap-y-3 mt-10 pt-6 border-t border-white/10 max-w-3xl">
+            <ul className={`hidden lg:flex flex-wrap gap-x-8 gap-y-3 mt-10 pt-6 border-t max-w-3xl ${light ? 'border-hp-text/10' : 'border-white/10'}`}>
               {badges.map((b: any, i: number) => (
-                <li key={i} className="flex items-center gap-2 text-[12.5px] text-white/75">
-                  <span className="grid place-items-center w-6 h-6 rounded-full ring-1 ring-hp-gold/50 text-hp-gold">
+                <li key={i} className={`flex items-center gap-2 text-[12.5px] ${light ? 'text-hp-text/75 font-medium' : 'text-white/75'}`}>
+                  <span className={`grid place-items-center w-6 h-6 rounded-full ring-1 ring-hp-gold/50 text-hp-gold ${light ? 'bg-white/80' : ''}`}>
                     {b.icon ? <Icon name={b.icon} size={12} /> : <Check size={12} />}
                   </span>
                   {b.text}
@@ -267,6 +311,32 @@ export default function HeroSlider({ s }: { s: HomeSection }) {
           )}
         </div>
       </ToneProvider>
+      {highlights.length > 0 && !center(slides[cur]) && (
+        <div aria-hidden className="hidden xl:block absolute inset-y-0 right-0 w-[34%] z-[5] pointer-events-none">
+          {highlights.map((h: any, i: number) => (
+            <div key={i} className="absolute transition-transform duration-700 ease-out motion-reduce:!transform-none"
+              style={{ ...HIGHLIGHT_POS[i], transform: `translate3d(calc(var(--px, 0) * ${-(14 + i * 10)}px), calc(var(--py, 0) * ${-(10 + i * 8)}px), 0)` }}>
+            <div
+              className={`flex items-center gap-3.5 rounded-2xl px-4 py-3.5 pr-6 shadow-[0_24px_60px_-20px_rgba(8,21,32,0.45)] backdrop-blur-xl ${light ? 'bg-white/85 ring-1 ring-white' : 'bg-hp-ink/55 ring-1 ring-white/15'} ${i % 2 ? 'hp-float-alt' : 'hp-float'}`}
+              style={{ animationDelay: `${i * 1.4}s` }}>
+              <span className={`grid place-items-center w-11 h-11 rounded-xl shrink-0 ${i === 1 ? 'bg-hp-gold text-hp-ink' : 'bg-hp-primary text-white'}`}>
+                <Icon name={h.icon} fallback="Sparkles" size={20} strokeWidth={1.8} />
+              </span>
+              <span>
+                {h.value && <span className={`block hp-heading text-xl font-bold leading-none ${light ? 'text-hp-text' : 'text-white'}`}>{h.value}</span>}
+                {h.label && <span className={`block text-[11.5px] mt-1 ${light ? 'text-hp-muted' : 'text-white/65'}`}>{h.label}</span>}
+              </span>
+            </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <div aria-hidden className={`hidden lg:flex absolute bottom-7 left-1/2 -translate-x-1/2 z-[6] flex-col items-center gap-2 pointer-events-none ${light ? 'text-hp-text/45' : 'text-white/55'}`}>
+        <span className={`relative block w-[22px] h-[34px] rounded-full border-[1.5px] ${light ? 'border-hp-text/30' : 'border-white/40'}`}>
+          <span className="hp-cue-dot absolute left-1/2 top-[7px] -ml-[2px] w-1 h-2 rounded-full bg-hp-gold" />
+        </span>
+        <span className="text-[10px] font-semibold uppercase tracking-[0.3em]">Scroll</span>
+      </div>
       {s.showFlagStripe && <div aria-hidden className="hp-flag-stripe absolute bottom-0 inset-x-0 h-1 z-20" />}
     </section>
   );

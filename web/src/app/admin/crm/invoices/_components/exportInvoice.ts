@@ -253,7 +253,7 @@ async function exportDocx(inv: PrintInvoice) {
   } = D;
   const { d, L, rate, columns, words, letterhead } = layoutOf(inv);
   const fmt = inv.dateFormat || d.dateFormat || 'DD/MM/YYYY';
-  const pc = (inv.primaryColor || '#0F5468').replace('#', '').slice(0, 6).toUpperCase();
+  const pc = (inv.primaryColor || '#102638').replace('#', '').slice(0, 6).toUpperCase();
   const t = totals(inv);
   const font = 'Calibri';
   // Content width of an A4 page with 0.625" margins, in twentieths of a point.

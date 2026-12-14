@@ -2,8 +2,10 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { useCan } from '@/lib/auth';
 import toast from 'react-hot-toast';
-import { UserCheck, XCircle, ChevronDown, ChevronUp, Eye, FileText } from 'lucide-react';
+import { UserCheck, XCircle, ChevronDown, ChevronUp, Eye, FileText, Trash2 } from 'lucide-react';
+import { Spinner, TableSkeleton } from '@/components/ui/Loaders';
 import TemporaryPasswordPanel, { TemporaryPasswordInfo } from '@/components/admin/TemporaryPasswordPanel';
 
 const STATUS_COLORS: Record<string, string> = {
@@ -53,32 +55,40 @@ export default function RegistrationsPage() {
     onError: (e: any) => toast.error(e.response?.data?.error || 'Error'),
   });
 
+  // Spam / test submissions can be removed (API: DELETE /registrations/:id, candidates.delete; approved ones are kept).
+  const canDelete = useCan()('candidates', 'delete');
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => api.delete(`/registrations/${id}`),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['registrations'] }); toast.success('Registration deleted.'); },
+    onError: (e: any) => toast.error(e.response?.data?.error || 'Error'),
+  });
+
   const filtered = filter === 'ALL' ? data : data.filter((r: any) => r.status === filter);
   const counts: Record<string, number> = { ALL: data.length };
   data.forEach((r: any) => { counts[r.status] = (counts[r.status] || 0) + 1; });
 
   return (
     <div className="p-6">
-      <div className="mb-6">
+      <div data-tour="registrations-header" className="mb-6">
         <h1 className="text-2xl font-bold text-gray-900 tracking-tight">CV Registrations</h1>
         <p className="text-gray-500 text-sm mt-1">Review and approve candidate applications submitted via the website</p>
       </div>
 
       {/* Filters */}
-      <div className="flex gap-2 mb-5 flex-wrap">
+      <div data-tour="registrations-filters" className="flex gap-2 mb-5 flex-wrap">
         {[['ALL', 'All'], ['NEW', 'Pending'], ['APPROVED', 'Approved'], ['REJECTED', 'Rejected']].map(([v, l]) => (
           <button key={v} onClick={() => setFilter(v)}
             className={`text-xs font-semibold px-4 py-1.5 rounded-full border transition-all ${
               filter === v ? 'bg-primary-400 text-white border-primary-400' : 'bg-white text-gray-600 border-gray-200 hover:border-primary-300'
             }`}>
-            {l} ({counts[v] || 0})
+            {l} ({isLoading ? '–' : counts[v] || 0})
           </button>
         ))}
       </div>
 
-      {isLoading && <div className="text-center py-12 text-gray-400">Loading…</div>}
+      {isLoading && <TableSkeleton rows={5} cols={4} header={false} />}
 
-      <div className="space-y-3">
+      <div data-tour="registrations-list" className="space-y-3">
         {filtered.map((r: any) => (
           <div key={r.id} className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
             {/* Header row */}
@@ -95,7 +105,7 @@ export default function RegistrationsPage() {
                   {r.status}
                 </span>
                 <span className="text-xs text-gray-400 hidden sm:block">{new Date(r.createdAt).toLocaleDateString()}</span>
-                <button onClick={() => setExpanded(expanded === r.id ? null : r.id)}
+                <button data-tour="registration-expand" onClick={() => setExpanded(expanded === r.id ? null : r.id)}
                   className="w-7 h-7 flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 transition-colors">
                   {expanded === r.id ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                 </button>
@@ -172,20 +182,20 @@ export default function RegistrationsPage() {
 
                 {/* Actions */}
                 {r.status === 'NEW' && (
-                  <div className="flex flex-wrap gap-2 pt-2 border-t border-gray-200">
+                  <div data-tour="registration-actions" className="flex flex-wrap gap-2 pt-2 border-t border-gray-200">
                     <button
                       onClick={() => { if (confirm(`Approve ${r.firstName} ${r.lastName} and create their portal account?`)) approveMutation.mutate({ id: r.id, isPublic: true, who: `${r.firstName} ${r.lastName} (${r.email})` }); }}
                       disabled={approveMutation.isPending}
                       className="flex items-center gap-2 bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold px-4 py-2 rounded-xl transition-colors disabled:opacity-60"
                     >
-                      <UserCheck size={13} /> Approve & Make Public
+                      {approveMutation.isPending && approveMutation.variables?.id === r.id && approveMutation.variables?.isPublic ? <Spinner size={13} onDark /> : <UserCheck size={13} />} Approve & Make Public
                     </button>
                     <button
                       onClick={() => { if (confirm(`Approve ${r.firstName} as private (not shown on public page)?`)) approveMutation.mutate({ id: r.id, isPublic: false, who: `${r.firstName} ${r.lastName} (${r.email})` }); }}
                       disabled={approveMutation.isPending}
                       className="flex items-center gap-2 bg-blue-500 hover:bg-blue-600 text-white text-xs font-bold px-4 py-2 rounded-xl transition-colors disabled:opacity-60"
                     >
-                      <UserCheck size={13} /> Approve (Private)
+                      {approveMutation.isPending && approveMutation.variables?.id === r.id && !approveMutation.variables?.isPublic ? <Spinner size={13} onDark /> : <UserCheck size={13} />} Approve (Private)
                     </button>
                     <button
                       onClick={() => {
@@ -196,7 +206,7 @@ export default function RegistrationsPage() {
                       disabled={rejectMutation.isPending}
                       className="flex items-center gap-2 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 text-xs font-bold px-4 py-2 rounded-xl transition-colors disabled:opacity-60"
                     >
-                      <XCircle size={13} /> Reject
+                      {rejectMutation.isPending && rejectMutation.variables?.id === r.id ? <Spinner size={13} /> : <XCircle size={13} />} Reject
                     </button>
                   </div>
                 )}
@@ -212,6 +222,16 @@ export default function RegistrationsPage() {
                   <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
                     Rejection reason: {r.notes}
                   </p>
+                )}
+
+                {canDelete && r.status !== 'APPROVED' && (
+                  <button
+                    onClick={() => { if (confirm(`Delete the registration from ${r.firstName} ${r.lastName}? This cannot be undone.`)) deleteMutation.mutate(r.id); }}
+                    disabled={deleteMutation.isPending}
+                    className="flex items-center gap-1.5 text-xs font-semibold text-gray-500 hover:text-red-600 disabled:opacity-60"
+                  >
+                    {deleteMutation.isPending && deleteMutation.variables === r.id ? <Spinner size={12} /> : <Trash2 size={12} />} Delete registration
+                  </button>
                 )}
               </div>
             )}

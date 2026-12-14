@@ -5,7 +5,8 @@ import { createEmployee, db, purgeEmployee } from './_hrdb';
 
 // A far-future period nobody else uses, so counts are ours alone.
 const MONTH = 2;
-const YEAR = 2098;
+// A past year: attendance can no longer be marked on future dates.
+const YEAR = 2002;
 
 describe('payroll', () => {
   let token: string;
@@ -22,10 +23,10 @@ describe('payroll', () => {
     viewer = await staffWithRole('VIEWER');
     accountant = await staffWithRole('ACCOUNTANT');
     hr = await staffWithRole('HR');
-    employeeId = (await createEmployee(token, { basicSalary: 4800 })).id;
-    employee2Id = (await createEmployee(token, { basicSalary: 3000 })).id;
+    employeeId = (await createEmployee(token, { basicSalary: 4800, joiningDate: '2001-01-01' })).id;
+    employee2Id = (await createEmployee(token, { basicSalary: 3000, joiningDate: '2001-01-01' })).id;
     // 4h overtime on the LAST day of the month (regression: the range used to stop at midnight of that day).
-    expectStatus(await api('POST', '/attendance', { employeeId, date: '2098-02-28', overtime: 4, status: 'PRESENT' }, { token }), 201);
+    expectStatus(await api('POST', '/attendance', { employeeId, date: '2002-02-28', overtime: 4, status: 'PRESENT' }, { token }), 201);
     accountId = (await db.bankAccount.create({ data: { name: `Test Account ${TAG}` } })).id;
   });
 
@@ -95,9 +96,9 @@ describe('payroll', () => {
     assert.equal(p.month, MONTH);
     assert.equal(p.year, YEAR);
     assert.equal(p.basicSalary, 4800);
-    assert.equal(p.overtime, 120); // 4800 / 30 / 8 * 1.5 * 4
-    assert.equal(p.grossSalary, 4920);
-    assert.equal(p.netSalary, 4920);
+    assert.equal(p.overtime, 100); // 4800 / 30 / 8 * 1.25 * 4 (UAE Art. 19 normal overtime rate)
+    assert.equal(p.grossSalary, 4900);
+    assert.equal(p.netSalary, 4900);
   });
 
   test('lists with filters and validates them', async () => {
@@ -115,14 +116,14 @@ describe('payroll', () => {
     let res = await api('PUT', `/payroll/${payrollId}`, { allowances: '500' }, { token });
     expectStatus(res, 200);
     assert.equal(res.data.basicSalary, 4800);
-    assert.equal(res.data.overtime, 120);
-    assert.equal(res.data.grossSalary, 5420);
-    assert.equal(res.data.netSalary, 5420);
+    assert.equal(res.data.overtime, 100);
+    assert.equal(res.data.grossSalary, 5400);
+    assert.equal(res.data.netSalary, 5400);
     res = await api('PUT', `/payroll/${payrollId}`, { deductions: 200, status: 'PAID', employeeId: 'x' }, { token });
     expectStatus(res, 200);
     assert.equal(res.data.allowances, 500);
-    assert.equal(res.data.grossSalary, 5420);
-    assert.equal(res.data.netSalary, 5220);
+    assert.equal(res.data.grossSalary, 5400);
+    assert.equal(res.data.netSalary, 5200);
     assert.equal(res.data.status, 'PROCESSED'); // not assignable here
     assert.equal(res.data.employeeId, employeeId);
   });
@@ -138,8 +139,8 @@ describe('payroll', () => {
     expectStatus(res, 200);
     const p = res.data.payrolls[0];
     assert.equal(p.id, payrollId);
-    assert.equal(p.grossSalary, 5420);
-    assert.equal(p.netSalary, 5220);
+    assert.equal(p.grossSalary, 5400);
+    assert.equal(p.netSalary, 5200);
   });
 
   test('pay rejects payroll that is not APPROVED (regression)', async () => {
@@ -174,7 +175,7 @@ describe('payroll', () => {
     assert.ok(res.data.paymentDate);
     const txns = await db.accountTransaction.findMany({ where: { relatedPayrollId: payrollId } });
     assert.equal(txns.length, 1);
-    assert.equal(txns[0].amount, -5220);
+    assert.equal(txns[0].amount, -5200);
     assert.equal(txns[0].accountId, accountId);
   });
 
@@ -187,7 +188,7 @@ describe('payroll', () => {
     assert.equal(res.data.processed, 0);
     const row = await db.payroll.findUnique({ where: { id: payrollId } });
     assert.equal(row.status, 'PAID');
-    assert.equal(row.netSalary, 5220);
+    assert.equal(row.netSalary, 5200);
     assert.equal(await db.accountTransaction.count({ where: { relatedPayrollId: payrollId } }), 1);
   });
 });

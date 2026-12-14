@@ -1,11 +1,13 @@
 // Ported from api/src/routes/auth.js
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import type { NextRequest } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireStaff } from '../auth';
-import { body, clientIp, handler, json } from '../http';
+import { body, handler, json } from '../http';
 import { rateLimit } from '../rateLimit';
 import { effectivePermissions } from '../permissions';
+import { consumeRefreshToken, issueRefreshToken, newSessionId, revokeAllSessions, revokeCurrentSession } from '../sessions';
 
 /* ── express-validator stand-ins (also used by users.controller) ──
  * Mirror validator.js defaults for isEmail / isLength / normalizeEmail and
@@ -149,15 +151,30 @@ const authLimiter = rateLimit({
   message: 'Too many login attempts, please try again later.',
 });
 
-const generateTokens = (user: { id: string; email: string; role: string }) => {
+/**
+ * Access + refresh token for a new session (or the next session of a rotated family).
+ * Each login is its own row in refresh_tokens (src/server/sessions.ts), so signing in on a
+ * second device no longer ends the first session.
+ */
+const generateTokens = async (
+  req: NextRequest,
+  user: { id: string; email: string; role: string },
+  rotate?: { familyId: string; replaces: string | null },
+) => {
+  const sid = newSessionId();
   const access = jwt.sign(
-    { id: user.id, email: user.email, role: user.role },
+    { id: user.id, email: user.email, role: user.role, sid },
     process.env.JWT_SECRET!,
     { expiresIn: '15m' },
   );
-  const refresh = jwt.sign({ id: user.id }, process.env.JWT_REFRESH_SECRET!, { expiresIn: '7d' });
+  const { refreshToken: refresh } = await issueRefreshToken({
+    type: 'staff', principalId: user.id, payload: { id: user.id }, expiresIn: '7d', req, sessionId: sid, ...rotate,
+  });
   return { access, refresh };
 };
+
+/** The seed script's well-known password; refused at login in production (see login). */
+const SEED_DEFAULT_PASSWORD = 'Admin@123';
 
 export const login = handler(async (req) => {
   authLimiter(req);
@@ -178,21 +195,21 @@ export const login = handler(async (req) => {
     const valid = await bcrypt.compare(String(password), user.password);
     if (!valid) return json({ error: 'Invalid credentials' }, 401);
 
-    const { access, refresh } = generateTokens(user);
+    // A production account still on the seed password is effectively public: refuse it
+    // until the password is changed on the server. Development is unaffected.
+    if (process.env.NODE_ENV === 'production' && String(password) === SEED_DEFAULT_PASSWORD) {
+      return json({
+        error: `This account still uses the default password. Set a new one on the server with: npm run admin:set-password -- --email ${user.email}`,
+      }, 403);
+    }
+
+    const { access, refresh } = await generateTokens(req, user);
     await prisma.user.update({
       where: { id: user.id },
-      data: { refreshToken: refresh, lastLogin: new Date() },
+      data: { lastLogin: new Date() },
     });
 
-    await prisma.auditLog.create({
-      data: {
-        userId: user.id,
-        action: 'LOGIN',
-        module: 'AUTH',
-        ipAddress: clientIp(req),
-        userAgent: req.headers.get('user-agent') ?? undefined,
-      },
-    });
+    // The sign-in (and every failed attempt) is audit-logged by handler() — src/server/audit.
 
     return json({
       accessToken: access,
@@ -213,15 +230,17 @@ export const refresh = handler(async (req) => {
   if (!refreshToken) return json({ error: 'Refresh token required' }, 401);
 
   try {
+    if (typeof refreshToken !== 'string') return json({ error: 'Invalid refresh token' }, 401);
     const decoded: any = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET!);
+    if (decoded.type || typeof decoded.id !== 'string') return json({ error: 'Invalid refresh token' }, 401);
     const user = await prisma.user.findUnique({ where: { id: decoded.id } });
+    if (!user || !user.isActive) return json({ error: 'Invalid refresh token' }, 401);
 
-    if (!user || user.refreshToken !== refreshToken || !user.isActive) {
-      return json({ error: 'Invalid refresh token' }, 401);
-    }
+    const session = await consumeRefreshToken('staff', user.id, refreshToken, user.refreshToken);
+    if (!session) return json({ error: 'Invalid refresh token' }, 401);
+    if (session.legacy) await prisma.user.update({ where: { id: user.id }, data: { refreshToken: null } });
 
-    const { access, refresh } = generateTokens(user);
-    await prisma.user.update({ where: { id: user.id }, data: { refreshToken: refresh } });
+    const { access, refresh } = await generateTokens(req, user, session);
 
     return json({ accessToken: access, refreshToken: refresh });
   } catch {
@@ -231,10 +250,10 @@ export const refresh = handler(async (req) => {
 
 export const logout = handler(async (req) => {
   const staff = await requireStaff(req);
-  await prisma.user.update({
-    where: { id: staff.id },
-    data: { refreshToken: null },
-  });
+  const b = await body(req).catch(() => ({}));
+  // Ends this session only; the user's other devices stay signed in.
+  const found = await revokeCurrentSession(req, 'staff', staff.id, b?.refreshToken);
+  if (!found && staff.refreshToken) await prisma.user.update({ where: { id: staff.id }, data: { refreshToken: null } });
   return json({ message: 'Logged out successfully' });
 });
 
@@ -262,8 +281,9 @@ export const changePassword = handler(async (req) => {
     if (!valid) return json({ error: 'Current password is incorrect' }, 400);
 
     const hashed = await bcrypt.hash(String(newPassword), 12);
-    // Revoke the refresh token so other sessions must log in again with the new password.
+    // Revoke every session so other devices must log in again with the new password.
     await prisma.user.update({ where: { id: staff.id }, data: { password: hashed, refreshToken: null } });
+    await revokeAllSessions('staff', staff.id, 'password_changed');
 
     return json({ message: 'Password changed successfully' });
   } catch {

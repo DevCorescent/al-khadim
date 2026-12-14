@@ -7,6 +7,8 @@ import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import toast from 'react-hot-toast';
 import { Upload, CheckCircle, Briefcase } from 'lucide-react';
+import { FullPageLoader, Spinner } from '@/components/ui/Loaders';
+import { trackEvent } from '@/lib/analytics/client';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
 
@@ -29,7 +31,7 @@ function useApplyingFor() {
 
 export default function RegisterPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-gray-400">Loading…</div>}>
+    <Suspense fallback={<FullPageLoader />}>
       <RegisterContent />
     </Suspense>
   );
@@ -43,6 +45,7 @@ function RegisterContent() {
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (loading) return;
     setLoading(true);
     const form = new FormData(e.currentTarget);
     if (cvFile) form.set('cv', cvFile);
@@ -52,6 +55,9 @@ function RegisterContent() {
       });
       setSubmitted(true);
       toast.success('Registration submitted successfully!');
+      trackEvent('candidate_registered', { via: 'cv_form' });
+      const jobId = new URLSearchParams(window.location.search).get('job');
+      if (jobId) trackEvent('job_applied', { via: 'cv_form', job: jobId.slice(0, 40) });
     } catch (err: any) {
       toast.error(err.response?.data?.error || 'Submission failed. Please try again.');
     } finally {
@@ -155,9 +161,9 @@ function RegisterContent() {
             <button
               type="submit"
               disabled={loading}
-              className="btn-primary w-full justify-center py-3.5 text-base"
+              className="btn-primary w-full justify-center py-3.5 text-base disabled:opacity-60"
             >
-              {loading ? 'Submitting...' : 'Submit Application →'}
+              {loading ? <><Spinner size={16} onDark /> {cvFile ? 'Uploading CV...' : 'Submitting...'}</> : 'Submit Application →'}
             </button>
           </form>
         </div>

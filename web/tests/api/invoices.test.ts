@@ -214,19 +214,20 @@ describe('invoices', () => {
     assert.equal(kpis.totalOverdue, 40);
     assert.equal(kpis.totalPaid, 90);
     assert.equal(kpis.totalDraft, 7);
-    assert.equal(kpis.totalInvoiced, 237);
+    // Issued invoices only (drafts excluded) — same rule as clients/reports.
+    assert.equal(kpis.totalInvoiced, 230);
     assert.equal(kpis.invoiceCount, 4);
     assert.equal(kpis.totalDocuments, 5);
     // byStatus / byType are scoped to the same year as the KPIs.
-    const statusSum = byStatus.reduce((s: number, x: any) => s + x.value, 0);
+    const statusSum = byStatus.filter((x: any) => !['DRAFT', 'CANCELLED'].includes(x.name)).reduce((s: number, x: any) => s + x.value, 0);
     assert.equal(statusSum, kpis.totalInvoiced);
     assert.equal(byStatus.find((s: any) => s.name === 'SENT').count, 1);
     const typeCount = byType.reduce((s: number, x: any) => s + x.count, 0);
     assert.equal(typeCount, kpis.totalDocuments);
     assert.equal(byType.find((t: any) => t.name === 'QUOTATION').value, 1000);
     assert.equal(monthly.length, 12);
-    assert.equal(monthly[5].invoiced, 147);
-    assert.equal(topClients[0].value, 237);
+    assert.equal(monthly[5].invoiced, 140);
+    assert.equal(topClients[0].value, 230);
 
     expectStatus(await api('GET', '/invoices/stats?year=nope', undefined, { token }), 400);
     const current = await api('GET', '/invoices/stats', undefined, { token });
@@ -256,14 +257,22 @@ describe('invoices', () => {
   test('deletes an invoice, 404 afterwards', async () => {
     const created = await api('POST', '/invoices', { clientId }, { token });
     expectStatus(created, 201);
-    assert.equal(created.data.currency, 'USD');
+    // No currency sent: the company currency from Settings → General (AED when unset).
+    const general = await db.siteConfig.findUnique({ where: { key: 'general' } });
+    const companyCurrency = String((general?.value as any)?.currency || '').toUpperCase();
+    assert.equal(created.data.currency, /^[A-Z]{3}$/.test(companyCurrency) ? companyCurrency : 'AED');
+    // an explicit currency is kept
+    const usd = await api('POST', '/invoices', { clientId, currency: 'USD' }, { token });
+    expectStatus(usd, 201);
+    assert.equal(usd.data.currency, 'USD');
+    expectStatus(await api('DELETE', `/invoices/${usd.data.id}`, undefined, { token }), 200);
     expectStatus(await api('DELETE', `/invoices/${created.data.id}`, undefined, { token }), 200);
     expectStatus(await api('GET', `/invoices/${created.data.id}`, undefined, { token }), 404);
     expectStatus(await api('DELETE', `/invoices/${created.data.id}`, undefined, { token }), 404);
   });
 
   test('regression: creating an invoice as PAID sets paidDate (other statuses leave it null)', async () => {
-    const paid = await api('POST', '/invoices', { clientId, status: 'PAID', issueDate: '2089-01-10' }, { token });
+    const paid = await api('POST', '/invoices', { clientId, status: 'PAID', issueDate: '2089-01-10', items: [{ description: 'Paid', qty: 1, unitPrice: 10 }] }, { token });
     expectStatus(paid, 201);
     assert.equal(paid.data.status, 'PAID');
     assert.ok(paid.data.paidDate, 'paidDate should be set');

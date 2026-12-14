@@ -111,7 +111,7 @@ export function Eyebrow({ children, center = false }: { children: React.ReactNod
   const tone = useTone();
   return (
     <p className={`flex items-center gap-3 text-[11px] sm:text-xs font-bold uppercase tracking-[0.2em] mb-4 ${center ? 'justify-center' : ''} ${tone === 'dark' ? 'text-hp-gold' : 'text-hp-primary'}`}>
-      <span className="inline-flex h-[3px] w-8 overflow-hidden rounded-full" aria-hidden>
+      <span className="hp-eyebrow-line inline-flex h-[3px] w-8 overflow-hidden rounded-full" aria-hidden>
         <span className="w-1/4 bg-hp-accent" /><span className={`flex-1 ${tone === 'dark' ? 'bg-hp-gold' : 'bg-hp-primary'}`} />
       </span>
       {children}
@@ -128,7 +128,7 @@ export function SectionHeading({ s, action, className = 'mb-12 md:mb-16' }: { s:
     <div className={center ? 'max-w-3xl mx-auto text-center' : 'max-w-3xl'}>
       {s.eyebrow && <Eyebrow center={center}>{s.eyebrow}</Eyebrow>}
       {s.title && (
-        <h2 className={`font-semibold leading-[1.12] ${tone === 'dark' ? 'text-white' : 'text-hp-text'}`}
+        <h2 className={`hp-title font-semibold leading-[1.12] ${tone === 'dark' ? 'text-white' : 'text-hp-text'}`}
           style={{ fontSize: 'clamp(1.9rem, 3.6vw, 3rem)' }}>
           <RichTitle text={s.title} />
         </h2>
@@ -156,8 +156,8 @@ export function HpButton({ href, label, variant = 'primary', arrow = true, class
   const to = safeHref(href);
   if (!label || !to) return null;
   const styles: Record<BtnVariant, string> = {
-    primary: 'bg-hp-primary text-white hover:bg-hp-primary-dark shadow-lg shadow-hp-primary/25',
-    gold:    'bg-hp-gold text-hp-ink hover:brightness-110 shadow-lg shadow-hp-gold/25',
+    primary: 'hp-shine bg-hp-primary text-white hover:bg-hp-primary-dark shadow-lg shadow-hp-primary/25 hover:-translate-y-0.5',
+    gold:    'hp-shine bg-hp-gold text-hp-ink hover:brightness-110 shadow-lg shadow-hp-gold/25 hover:-translate-y-0.5',
     outline: tone === 'dark'
       ? 'border border-white/30 text-white hover:bg-white hover:text-hp-ink'
       : 'border border-hp-text/15 text-hp-text hover:border-hp-primary hover:text-hp-primary',

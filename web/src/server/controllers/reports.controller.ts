@@ -4,6 +4,10 @@ import { hasPermission, requirePermission } from '../permissions';
 import { HttpError, handler, json, query } from '../http';
 import { toDate } from '../validate';
 import { computeVsActual } from './budgets.controller';
+import { ensureChartOfAccounts } from '../accounting/chart';
+import { sumsByAccount, naturalBalance, arAging } from '../accounting/reports';
+import { parseDay, nextDay, round2 } from '../accounting/db';
+import { ISSUED_INVOICE_WHERE, invoiceBalance } from '../crm/constants';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -65,23 +69,25 @@ export const overview = handler(async (req) => {
       prisma.job.count({ where: { status: 'FILLED' } }),
       prisma.employee.count(),
       prisma.employee.count({ where: { status: 'ACTIVE' } }),
-      canSeeRevenue ? prisma.invoice.findMany({ where: { createdAt: range }, select: { totalAmount: true, status: true, createdAt: true } }) : Promise.resolve([] as { totalAmount: number; status: string; createdAt: Date }[]),
+      // Issued tax invoices only (no drafts, cancelled, quotes or proformas); paid/pending come from
+      // recorded payments and balances, so PARTIALLY_PAID and credited invoices count correctly.
+      canSeeRevenue ? prisma.invoice.findMany({ where: { createdAt: range, ...(ISSUED_INVOICE_WHERE as any) }, select: { totalAmount: true, amountPaid: true, amountCredited: true, status: true, createdAt: true } }) : Promise.resolve([] as { totalAmount: number; amountPaid: number; amountCredited: number; status: string; createdAt: Date }[]),
       prisma.leave.count({ where: { status: 'PENDING' } }),
       prisma.candidateRegistration.count({ where: { createdAt: range } }),
       prisma.profileRequest.count({ where: { status: 'NEW' } }),
     ]);
 
     const totalRevenue   = invoices.reduce((s, i) => s + i.totalAmount, 0);
-    const paidRevenue    = invoices.filter(i => i.status === 'PAID').reduce((s, i) => s + i.totalAmount, 0);
-    // Outstanding = issued but unpaid (SENT or OVERDUE).
-    const pendingRevenue = invoices.filter(i => i.status === 'SENT' || i.status === 'OVERDUE').reduce((s, i) => s + i.totalAmount, 0);
+    const paidRevenue    = invoices.reduce((s, i) => s + (i.amountPaid || 0), 0);
+    // Outstanding = open balance of issued invoices (total − paid − credited).
+    const pendingRevenue = invoices.reduce((s, i) => s + invoiceBalance(i), 0);
 
     const revenueByMonth = MONTHS.map((m, idx) => {
       const mi = invoices.filter(i => new Date(i.createdAt).getMonth() === idx);
       return {
         month: m,
         total: mi.reduce((s, i) => s + i.totalAmount, 0),
-        paid:  mi.filter(i => i.status === 'PAID').reduce((s, i) => s + i.totalAmount, 0),
+        paid:  mi.reduce((s, i) => s + (i.amountPaid || 0), 0),
       };
     });
 
@@ -202,20 +208,22 @@ export const revenue = handler(async (req) => {
   try {
     const range = yearRange(query(req).year);
 
+    // Issued tax invoices only; paid/pending/overdue from payments and open balances.
     const invoices = await prisma.invoice.findMany({
-      where: { createdAt: range },
+      where: { createdAt: range, ...(ISSUED_INVOICE_WHERE as any) },
       include: { client: { select: { companyName: true, industry: true, industryRef: { select: { name: true } } } } },
       orderBy: { createdAt: 'asc' },
     });
 
+    const now = new Date();
     const monthly = MONTHS.map((m, idx) => {
       const mi = invoices.filter(i => new Date(i.createdAt).getMonth() === idx);
       return {
         month:   m,
         total:   mi.reduce((s, i) => s + i.totalAmount, 0),
-        paid:    mi.filter(i => i.status === 'PAID').reduce((s, i) => s + i.totalAmount, 0),
-        pending: mi.filter(i => i.status === 'SENT' || i.status === 'OVERDUE').reduce((s, i) => s + i.totalAmount, 0),
-        overdue: mi.filter(i => i.status === 'OVERDUE').reduce((s, i) => s + i.totalAmount, 0),
+        paid:    mi.reduce((s, i) => s + (i.amountPaid || 0), 0),
+        pending: mi.reduce((s, i) => s + invoiceBalance(i), 0),
+        overdue: mi.filter(i => i.status === 'OVERDUE' || (i.dueDate && i.dueDate < now)).reduce((s, i) => s + invoiceBalance(i), 0),
         count:   mi.length,
       };
     });
@@ -241,9 +249,9 @@ export const revenue = handler(async (req) => {
     const byStatus = Object.entries(statusAmountMap).map(([name, value]) => ({ name, value }));
 
     const total   = invoices.reduce((s, i) => s + i.totalAmount, 0);
-    const paid    = invoices.filter(i => i.status === 'PAID').reduce((s, i) => s + i.totalAmount, 0);
-    const pending = invoices.filter(i => i.status === 'SENT' || i.status === 'OVERDUE').reduce((s, i) => s + i.totalAmount, 0);
-    const overdue = invoices.filter(i => i.status === 'OVERDUE').reduce((s, i) => s + i.totalAmount, 0);
+    const paid    = invoices.reduce((s, i) => s + (i.amountPaid || 0), 0);
+    const pending = invoices.reduce((s, i) => s + invoiceBalance(i), 0);
+    const overdue = invoices.filter(i => i.status === 'OVERDUE' || (i.dueDate && i.dueDate < now)).reduce((s, i) => s + invoiceBalance(i), 0);
 
     return json({
       summary: {
@@ -532,40 +540,60 @@ export const finance = handler(async (req) => {
       lt: bucketEnd > to ? to : bucketEnd,
     });
 
-    const [invoices, expenses, payrolls, bankAccounts, allTransactions, priorTransactions] = await Promise.all([
-      prisma.invoice.findMany({
-        where: { docType: 'INVOICE', status: { notIn: ['DRAFT', 'CANCELLED'] }, issueDate: { gte: from, lt: to } },
-        select: { totalAmount: true },
-      }),
+    // P&L comes from the general ledger (accrual basis, net of VAT): income accounts for
+    // revenue, expense accounts for costs (payroll = salaries accounts).
+    await ensureChartOfAccounts();
+    const ledgerFrom = isDay(q.from) ? parseDay(q.from)! : from;
+    const ledgerTo = isDay(q.to) ? nextDay(parseDay(q.to)!) : to;
+    const [ledgerAccounts, sums, expenses, bankAccounts, allTransactions, priorTransactions] = await Promise.all([
+      prisma.ledgerAccount.findMany({ select: { id: true, name: true, type: true, subtype: true, systemKey: true, expenseCategory: true, parentId: true } }),
+      sumsByAccount(ledgerFrom, ledgerTo),
       prisma.expense.findMany({
-        where: { status: { notIn: ['DRAFT', 'REJECTED'] }, date: { gte: from, lt: to } },
-        select: { category: true, totalAmount: true, date: true },
+        where: { status: { in: ['APPROVED', 'PAID'] }, date: { gte: from, lt: to } },
+        select: { category: true, amount: true, date: true },
       }),
-      prisma.payroll.findMany({ select: { year: true, month: true, grossSalary: true } }),
       prisma.bankAccount.findMany({ select: { id: true, name: true, type: true, openingBalance: true } }),
       prisma.accountTransaction.findMany({ where: { date: { gte: from, lt: to } }, select: { accountId: true, amount: true, date: true } }),
       prisma.accountTransaction.aggregate({ where: { date: { lt: from } }, _sum: { amount: true } }),
     ]);
 
     /* ── P&L ── */
-    const revenue = invoices.reduce((s, i) => s + i.totalAmount, 0);
-
+    const salariesIds = new Set(ledgerAccounts.filter((a) => a.systemKey === 'SALARIES').map((a) => a.id));
+    // Sub-accounts of Salaries & wages count as payroll too.
+    for (const a of ledgerAccounts) if (a.parentId && salariesIds.has(a.parentId)) salariesIds.add(a.id);
+    let revenue = 0;
+    let payrollExpense = 0;
     const catMap: Record<string, number> = {};
-    expenses.forEach((e) => { catMap[e.category] = (catMap[e.category] || 0) + e.totalAmount; });
+    for (const a of ledgerAccounts) {
+      const amt = naturalBalance(a.type, sums.get(a.id));
+      if (!amt) continue;
+      if (a.type === 'INCOME') revenue += amt;
+      else if (a.type === 'EXPENSE') {
+        if (salariesIds.has(a.id)) payrollExpense += amt;
+        else {
+          const key = a.expenseCategory || a.name;
+          catMap[key] = (catMap[key] || 0) + amt;
+        }
+      }
+    }
+    revenue = round2(revenue);
+    payrollExpense = round2(payrollExpense);
     const expensesByCategory = Object.entries(catMap)
-      .map(([category, amount]) => ({ category, amount }))
+      .map(([category, amount]) => ({ category, amount: round2(amount) }))
+      .filter((r) => r.amount)
       .sort((a, b) => a.category.localeCompare(b.category));
-    const totalExpenses = expenses.reduce((s, e) => s + e.totalAmount, 0);
+    const totalExpenses = round2(expensesByCategory.reduce((s, e) => s + e.amount, 0));
 
-    const payrollExpense = payrolls
-      .filter((p) => {
-        const d = new Date(p.year, p.month - 1, 1);
-        return d >= from && d < to;
-      })
-      .reduce((s, p) => s + p.grossSalary, 0);
-
-    const netProfit = revenue - totalExpenses - payrollExpense;
+    const netProfit = round2(revenue - totalExpenses - payrollExpense);
     const netMarginPct = revenue ? (netProfit / revenue) * 100 : 0;
+
+    /* ── Receivables ── */
+    const aging = await arAging(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())));
+    const receivables = {
+      outstanding: aging.totals.total,
+      overdue: round2(aging.totals.d1_30 + aging.totals.d31_60 + aging.totals.d61_90 + aging.totals.d90p),
+      clients: aging.clients.length,
+    };
 
     /* ── Cash flow ── */
     const openingBalanceAccounts = bankAccounts.reduce((s, a) => s + a.openingBalance, 0);
@@ -592,7 +620,7 @@ export const finance = handler(async (req) => {
       const bucketEnd = new Date(year, month, 1);
       const amount = expenses
         .filter((e) => e.date >= bucketStart && e.date < bucketEnd)
-        .reduce((s, e) => s + e.totalAmount, 0);
+        .reduce((s, e) => s + e.amount, 0);
       return { month: `${MONTHS[month - 1]} ${year}`, amount };
     });
 
@@ -612,7 +640,8 @@ export const finance = handler(async (req) => {
     );
 
     return json({
-      pnl: { revenue, expensesByCategory, totalExpenses, payrollExpense, netProfit, netMarginPct },
+      pnl: { revenue, expensesByCategory, totalExpenses, payrollExpense, netProfit, netMarginPct, basis: 'ledger (accrual, net of VAT)' },
+      receivables,
       cashflow: { openingBalance, cashIn, cashOut, netCashFlow, closingBalance, monthly },
       expensesByCategory,
       expensesMonthly,

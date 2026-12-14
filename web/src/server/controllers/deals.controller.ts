@@ -3,17 +3,9 @@ import { prisma } from '@/lib/prisma';
 import { requirePermission } from '../permissions';
 import { body, handler, HttpError, json, query } from '../http';
 import { pagination, toDate, toNumber } from '../validate';
-
-/** Default probability (%) per stage — used whenever a deal moves into a
- * stage without the caller explicitly setting its own probability. */
-const STAGE_PROBABILITY: Record<string, number> = {
-  LEAD: 10,
-  QUALIFIED: 25,
-  PROPOSAL: 50,
-  NEGOTIATION: 75,
-  WON: 100,
-  LOST: 0,
-};
+import { emitAutomation } from '../automation/events';
+import { FEE_TYPES, STAGE_PROBABILITY, STALE_DAYS, OPEN_DEAL_STAGES } from '../crm/constants';
+import { refreshDealScores, refreshClientScores } from '../crm/scoring';
 
 const STAGES = Object.keys(STAGE_PROBABILITY);
 
@@ -32,16 +24,89 @@ function toProbability(value: any) {
 const CLIENT_SELECT = { id: true, companyName: true };
 const JOB_SELECT = { id: true, title: true };
 const OWNER_SELECT = { id: true, name: true };
+const CONTACT_SELECT = { id: true, name: true, designation: true, email: true, phone: true, mobile: true, isDecisionMaker: true, isPrimary: true };
+
+/**
+ * Validates the pipeline-detail fields (contact, service line, headcount, fee type,
+ * next step). `clientId` is the deal's (new or current) client, to check the contact.
+ */
+async function pipelineFields(raw: any, clientId: string | null) {
+  const data: any = {};
+  const { contactId, serviceLine, headcount, feeType, nextStep, nextStepAt } = raw;
+  if (contactId !== undefined) {
+    if (!contactId) data.contactId = null;
+    else {
+      const c = await prisma.clientContact.findUnique({ where: { id: contactId }, select: { clientId: true } });
+      if (!c) throw new HttpError(400, 'Contact not found');
+      if (clientId && c.clientId !== clientId) throw new HttpError(400, 'Contact does not belong to this client');
+      data.contactId = contactId;
+    }
+  }
+  if (serviceLine !== undefined) data.serviceLine = serviceLine ? String(serviceLine).trim() : null;
+  if (headcount !== undefined) {
+    const n = toNumber(headcount, 'headcount');
+    if (n !== undefined && (!Number.isInteger(n) || n < 0)) throw new HttpError(400, 'headcount must be a whole number');
+    data.headcount = n ?? null;
+  }
+  if (feeType !== undefined) {
+    if (feeType && !(FEE_TYPES as readonly string[]).includes(feeType)) throw new HttpError(400, `feeType must be one of ${FEE_TYPES.join(', ')}`);
+    data.feeType = feeType || null;
+  }
+  if (nextStep !== undefined) data.nextStep = nextStep ? String(nextStep).trim() : null;
+  if (nextStepAt !== undefined) data.nextStepAt = toDate(nextStepAt, 'nextStepAt') ?? null;
+  return data;
+}
+
+/** Recomputes the deal score (and the client's lead score) and returns the fresh deal. */
+async function rescore(dealId: string, clientId: string) {
+  try {
+    await refreshDealScores([dealId]);
+    await refreshClientScores([clientId]);
+  } catch (e: any) {
+    console.error('[crm] rescore failed', e?.message || e);
+  }
+  return prisma.deal.findUnique({ where: { id: dealId } });
+}
+
+/** Automation events for a stage change. */
+async function emitStageEvents(dealId: string) {
+  const deal = await prisma.deal.findUnique({
+    where: { id: dealId },
+    include: {
+      client: { select: { companyName: true, email: true, contactPerson: true } },
+      contact: { select: { name: true, email: true } },
+      owner: { select: { name: true } },
+    },
+  });
+  if (!deal) return;
+  const subject = {
+    type: 'DEAL' as const, id: deal.id,
+    email: deal.contact?.email || deal.client.email,
+    name: deal.contact?.name || deal.client.contactPerson,
+  };
+  const vars = {
+    title: deal.title, value: deal.value, currency: deal.currency, stage: deal.stage,
+    clientName: deal.client.companyName, ownerName: deal.owner?.name || '', lossReason: deal.lossReason || '',
+  };
+  void emitAutomation('DEAL_STAGE_CHANGED', subject, vars, { dedupeKey: `stage:${deal.stage}` });
+  if (deal.stage === 'WON') void emitAutomation('DEAL_WON', subject, vars);
+  if (deal.stage === 'LOST') void emitAutomation('DEAL_LOST', subject, vars);
+}
 
 /* ── List deals (filters + pagination) ── */
 export const list = handler(async (req) => {
   await requirePermission(req, 'clients', 'view');
   const q = query(req);
-  const { clientId, stage, ownerId, search, tags } = q;
+  const { clientId, stage, ownerId, search, tags, serviceLine, contactId, open } = q;
   const where: any = {};
   if (clientId) where.clientId = clientId;
   if (stage) where.stage = stage;
-  if (ownerId) where.ownerId = ownerId;
+  else if (open === 'true') where.stage = { in: OPEN_DEAL_STAGES };
+  if (ownerId === 'none') where.ownerId = null;
+  else if (ownerId) where.ownerId = ownerId;
+  if (serviceLine === 'none') where.serviceLine = null;
+  else if (serviceLine) where.serviceLine = serviceLine;
+  if (contactId) where.contactId = contactId;
   if (search) {
     where.OR = [
       { title: { contains: search, mode: 'insensitive' } },
@@ -60,12 +125,33 @@ export const list = handler(async (req) => {
       skip,
       take: limit,
       orderBy: { updatedAt: 'desc' },
-      include: { client: { select: CLIENT_SELECT }, job: { select: JOB_SELECT }, owner: { select: OWNER_SELECT } },
+      include: {
+        client: { select: CLIENT_SELECT }, job: { select: JOB_SELECT }, owner: { select: OWNER_SELECT },
+        contact: { select: CONTACT_SELECT },
+        _count: { select: { tasks: { where: { status: { in: ['OPEN', 'IN_PROGRESS'] } } } } },
+      },
     }),
     prisma.deal.count({ where }),
   ]);
 
-  return json({ data, total, page, limit });
+  // Last activity per deal → "stale" flag for open deals with nothing logged in STALE_DAYS.
+  const last = data.length
+    ? await prisma.activity.groupBy({ by: ['dealId'], where: { dealId: { in: data.map((d) => d.id) } }, _max: { createdAt: true } })
+    : [];
+  const lastMap = new Map(last.map((r) => [r.dealId, r._max.createdAt]));
+  const now = Date.now();
+  const enriched = data.map((d) => {
+    const lastActivityAt = lastMap.get(d.id) || d.createdAt;
+    const open = OPEN_DEAL_STAGES.includes(d.stage);
+    return {
+      ...d,
+      lastActivityAt,
+      isStale: open && now - new Date(lastActivityAt).getTime() > STALE_DAYS * 86_400_000,
+      nextStepOverdue: open && !!d.nextStepAt && d.nextStepAt.getTime() < now,
+    };
+  });
+
+  return json({ data: enriched, total, page, limit });
 });
 
 /* ── Pipeline analytics ── */
@@ -125,6 +211,8 @@ export const get = handler<{ id: string }>(async (req, { params }) => {
       client: { select: { id: true, companyName: true, contactPerson: true, email: true, phone: true } },
       job: { select: JOB_SELECT },
       owner: { select: OWNER_SELECT },
+      contact: { select: CONTACT_SELECT },
+      enquiry: { select: { id: true, service: true, message: true, createdAt: true } },
       activities: {
         orderBy: { createdAt: 'desc' },
         include: { createdByUser: { select: OWNER_SELECT } },
@@ -139,7 +227,8 @@ export const get = handler<{ id: string }>(async (req, { params }) => {
 export const create = handler(async (req) => {
   const user = await requirePermission(req, 'clients', 'create');
   try {
-    const { title, clientId, jobId, value, currency, stage, expectedCloseDate, source, ownerId } = await body(req);
+    const raw = await body(req);
+    const { title, clientId, jobId, value, currency, stage, expectedCloseDate, source, ownerId } = raw;
     if (!title || !clientId) return json({ error: 'title and clientId are required' }, 400);
 
     const resolvedStage = stage || 'LEAD';
@@ -148,6 +237,7 @@ export const create = handler(async (req) => {
     const closeDate = toDate(expectedCloseDate, 'expectedCloseDate') ?? null;
     const client = await prisma.client.findUnique({ where: { id: clientId }, select: { id: true } });
     if (!client) return json({ error: 'Client not found' }, 400);
+    const extra = await pipelineFields(raw, clientId);
 
     // The "created" activity is written in the same statement, so both land or neither does.
     const deal = await prisma.deal.create({
@@ -164,20 +254,21 @@ export const create = handler(async (req) => {
         source: source || null,
         ownerId: ownerId || user.id,
         createdBy: user.id,
+        ...extra,
         activities: {
           create: { clientId, type: 'SYSTEM', content: `Deal "${title}" created`, createdBy: user.id },
         },
       },
     });
 
-    return json(deal, 201);
+    return json((await rescore(deal.id, deal.clientId)) || deal, 201);
   } catch (err: any) {
     return json({ error: err.message }, 400);
   }
 });
 
 /** Shared stage-transition logic used by both PUT /:id and PATCH /:id/stage. */
-async function applyStageChange(existing: any, nextStage: any, lossReason: any, userId: string) {
+async function applyStageChange(existing: any, nextStage: any, lossReason: any, userId: string, wonReason?: any) {
   checkStage(nextStage);
   if (nextStage === 'LOST' && !lossReason && !existing.lossReason) {
     throw new HttpError(400, 'lossReason is required when marking a deal as Lost');
@@ -198,11 +289,18 @@ async function applyStageChange(existing: any, nextStage: any, lossReason: any, 
       clientId: existing.clientId,
       dealId: existing.id,
       type: 'STAGE_CHANGE',
-      content: `Stage changed from ${existing.stage} to ${nextStage}`,
-      metadata: { from: existing.stage, to: nextStage, ...(nextStage === 'LOST' ? { lossReason: data.lossReason } : {}) },
+      content: `Stage changed from ${existing.stage} to ${nextStage}`
+        + (nextStage === 'LOST' && data.lossReason ? ` — ${data.lossReason}` : '')
+        + (nextStage === 'WON' && wonReason ? ` — ${String(wonReason).trim()}` : ''),
+      metadata: {
+        from: existing.stage, to: nextStage,
+        ...(nextStage === 'LOST' ? { lossReason: data.lossReason } : {}),
+        ...(nextStage === 'WON' && wonReason ? { wonReason: String(wonReason).trim() } : {}),
+      },
       createdBy: userId,
     },
   })]);
+  void emitStageEvents(updated.id);
   return updated;
 }
 
@@ -212,7 +310,8 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
   const existing = await prisma.deal.findUnique({ where: { id: params.id } });
   if (!existing) return json({ error: 'Deal not found' }, 404);
 
-  const { title, clientId, jobId, value, currency, stage, probability, expectedCloseDate, source, ownerId, lossReason } = await body(req);
+  const raw = await body(req);
+  const { title, clientId, jobId, value, currency, stage, probability, expectedCloseDate, source, ownerId, lossReason, wonReason } = raw;
 
   // Validate everything before any write so a bad field can't leave a half-applied stage change.
   const data: any = {};
@@ -230,11 +329,14 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
   if (probability !== undefined) data.probability = toProbability(probability);
   if (expectedCloseDate !== undefined) data.expectedCloseDate = toDate(expectedCloseDate, 'expectedCloseDate');
   if (stage !== undefined) checkStage(stage);
+  Object.assign(data, await pipelineFields(raw, data.clientId || existing.clientId));
+  // Moving the deal to another client drops a contact that belongs to the old one.
+  if (data.clientId && data.clientId !== existing.clientId && data.contactId === undefined && existing.contactId) data.contactId = null;
 
   try {
     let deal = existing;
     if (stage !== undefined && stage !== existing.stage) {
-      deal = await applyStageChange(existing, stage, lossReason, user.id);
+      deal = await applyStageChange(existing, stage, lossReason, user.id, wonReason);
     }
 
     if (source !== undefined) data.source = source || null;
@@ -246,7 +348,7 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
       deal = await prisma.deal.update({ where: { id: params.id }, data });
     }
 
-    return json(deal);
+    return json((await rescore(deal.id, deal.clientId)) || deal);
   } catch (err: any) {
     return json({ error: err.message }, err.status || 400);
   }
@@ -258,13 +360,13 @@ export const moveStage = handler<{ id: string }>(async (req, { params }) => {
   const existing = await prisma.deal.findUnique({ where: { id: params.id } });
   if (!existing) return json({ error: 'Deal not found' }, 404);
 
-  const { stage, lossReason } = await body(req);
+  const { stage, lossReason, wonReason } = await body(req);
   if (!stage) return json({ error: 'stage is required' }, 400);
   if (stage === existing.stage) return json(existing);
 
   try {
-    const updated = await applyStageChange(existing, stage, lossReason, user.id);
-    return json(updated);
+    const updated = await applyStageChange(existing, stage, lossReason, user.id, wonReason);
+    return json((await rescore(updated.id, updated.clientId)) || updated);
   } catch (err: any) {
     return json({ error: err.message }, err.status || 400);
   }

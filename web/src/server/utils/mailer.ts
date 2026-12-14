@@ -29,6 +29,7 @@ import nodemailer, { type Transporter } from 'nodemailer';
 import { prisma } from '@/lib/prisma';
 import { htmlToText, isFullHtmlDocument, wrapEmailHtml } from '@/lib/email/render';
 import { emailAssetBase, getEmailTheme } from './emailTheme';
+import { unsubscribeOneClickUrl } from '../automation/links';
 
 export const ENV_DOMAIN = process.env.MAIL_DOMAIN || 'alkhadim.ae';
 
@@ -91,31 +92,37 @@ export interface SmtpSettings {
 }
 
 const SETTINGS_CACHE_MS = 30_000;
-let _settingsCache: SmtpSettings | null | undefined; // undefined = not loaded yet, null = loaded, no DB row
-let _settingsCachedAt = 0;
+// Kept on globalThis (like the staff/permission caches in ../auth.ts): every route bundle
+// evaluates this module, so module-level variables would give each route its own settings
+// cache (invalidateSmtpSettingsCache() from the settings route would not reach the routes
+// that send mail) and its own pooled SMTP transport.
+type MailerState = { settings: SmtpSettings | null | undefined; at: number; transport: Transporter | null; transportKey: string | null };
+const gMail = globalThis as unknown as { __akMailerState?: MailerState };
+// settings: undefined = not loaded yet, null = loaded, no DB row
+const S: MailerState = gMail.__akMailerState ?? (gMail.__akMailerState = { settings: undefined, at: 0, transport: null, transportKey: null });
 
 /** Read the admin-managed SMTP config (SiteConfig key "smtp"), cached briefly. */
 export async function loadSmtpSettings(): Promise<SmtpSettings | null> {
-  if (_settingsCache !== undefined && Date.now() - _settingsCachedAt < SETTINGS_CACHE_MS) {
-    return _settingsCache;
+  if (S.settings !== undefined && Date.now() - S.at < SETTINGS_CACHE_MS) {
+    return S.settings;
   }
   try {
     const row = await prisma.siteConfig.findUnique({ where: { key: 'smtp' } });
-    _settingsCache = (row?.value as SmtpSettings) || null;
+    S.settings = (row?.value as SmtpSettings) || null;
   } catch (err: any) {
     console.error('[mailer] failed to load SMTP settings from DB, falling back to env:', err.message);
-    _settingsCache = null;
+    S.settings = null;
   }
-  _settingsCachedAt = Date.now();
-  return _settingsCache;
+  S.at = Date.now();
+  return S.settings;
 }
 
 /** Call after the SMTP settings are saved so the next send picks them up immediately. */
 export function invalidateSmtpSettingsCache(): void {
-  _settingsCache = undefined;
-  _settingsCachedAt = 0;
-  _transport = null;
-  _transportKey = null;
+  S.settings = undefined;
+  S.at = 0;
+  S.transport = null;
+  S.transportKey = null;
 }
 
 interface ResolvedSmtpConfig {
@@ -157,8 +164,6 @@ function resolveConfig(settings: SmtpSettings | null): ResolvedSmtpConfig | null
   return null;
 }
 
-let _transport: Transporter | null = null;
-let _transportKey: string | null = null;
 
 export interface ResolvedTransport {
   transport: Transporter;
@@ -171,7 +176,9 @@ export interface ResolvedTransport {
 /** Resolve the current transport (rebuilding it if the effective config changed). */
 export async function getTransport(): Promise<ResolvedTransport> {
   const settings = await loadSmtpSettings();
-  const config = resolveConfig(settings);
+  // MAIL_DRY_RUN=true (staging, demos, automated testing): never deliver, only log.
+  const dryRun = /^(1|true|yes)$/i.test(process.env.MAIL_DRY_RUN || '');
+  const config = dryRun ? null : resolveConfig(settings);
   const key = config ? `${config.host}:${config.port}:${config.secure}:${config.user}:${config.domain}:${config.restrictFromToAuthUser}` : 'json';
   const resolved = {
     domain: config?.domain || ENV_DOMAIN,
@@ -180,12 +187,12 @@ export async function getTransport(): Promise<ResolvedTransport> {
     restrictFromToAuthUser: config ? config.restrictFromToAuthUser : false,
   };
 
-  if (_transport && _transportKey === key) {
-    return { transport: _transport, ...resolved };
+  if (S.transport && S.transportKey === key) {
+    return { transport: S.transport, ...resolved };
   }
 
   if (config) {
-    _transport = nodemailer.createTransport({
+    S.transport = nodemailer.createTransport({
       host: config.host,
       port: config.port,
       secure: config.secure,
@@ -196,16 +203,18 @@ export async function getTransport(): Promise<ResolvedTransport> {
     // the sendMail() promise has already resolved/rejected. Without a
     // listener here, that unhandled EventEmitter error crashes the whole
     // process — this guards the entire app, not just a single send.
-    _transport.on('error', (err) => console.error('[mailer] transport error:', err.message));
+    S.transport.on('error', (err) => console.error('[mailer] transport error:', err.message));
   } else {
     // No SMTP configured (dev, or disabled in settings): log the message
     // instead of delivering it so nothing crashes and developers can still
     // see what would have been sent.
-    _transport = nodemailer.createTransport({ jsonTransport: true });
-    console.warn('[mailer] SMTP not configured — emails are logged, not delivered.');
+    S.transport = nodemailer.createTransport({ jsonTransport: true });
+    console.warn(dryRun
+      ? '[mailer] MAIL_DRY_RUN is on — emails are logged, not delivered.'
+      : '[mailer] SMTP not configured — emails are logged, not delivered.');
   }
-  _transportKey = key;
-  return { transport: _transport, ...resolved };
+  S.transportKey = key;
+  return { transport: S.transport, ...resolved };
 }
 
 interface DirectSendLog {
@@ -267,6 +276,16 @@ export interface SendMailOptions {
   recipientId?: string;
   recipientName?: string;
   createdBy?: string;
+  /**
+   * 'marketing' mail (campaigns, marketing automations) gets RFC 8058
+   * List-Unsubscribe + List-Unsubscribe-Post headers. Passing `campaignId`
+   * implies marketing. Defaults to transactional.
+   */
+  kind?: 'marketing' | 'transactional' | string;
+  /** Override the one-click unsubscribe URL (defaults to a signed URL for `to`). */
+  listUnsubscribeUrl?: string;
+  /** Extra headers (merged after the unsubscribe headers). */
+  headers?: Record<string, string>;
 }
 
 /** Send an email from a module's identity. */
@@ -274,6 +293,7 @@ export async function sendMail(opts: SendMailOptions = {} as SendMailOptions): P
   const {
     module = 'system', to, cc, bcc, subject, html, text, replyTo, attachments,
     scheduledEmailId, campaignId, recipientId, recipientName, createdBy,
+    kind, listUnsubscribeUrl, headers: extraHeaders,
   } = opts;
   if (!to) throw new Error('sendMail: "to" is required');
   if (!subject) throw new Error('sendMail: "subject" is required');
@@ -295,6 +315,24 @@ export async function sendMail(opts: SendMailOptions = {} as SendMailOptions): P
   const useAuthUser = restrictFromToAuthUser && !!authUser;
   const fromAddress = useAuthUser ? authUser : identity.address;
 
+  function buildHeaders(): Record<string, string> | undefined {
+    const h: Record<string, string> = {};
+    const marketing = kind === 'marketing' || !!campaignId;
+    if (marketing) {
+      let url = listUnsubscribeUrl;
+      if (!url) {
+        try { url = unsubscribeOneClickUrl(String(to).split(',')[0]); } catch { url = undefined; }
+      }
+      const mailto = `mailto:${replyTo || identity.address}?subject=unsubscribe`;
+      h['List-Unsubscribe'] = url ? `<${url}>, <${mailto}>` : `<${mailto}>`;
+      if (url && /^https?:/i.test(url)) h['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
+      h.Precedence = 'bulk';
+    }
+    if (campaignId) h['X-Campaign-Id'] = campaignId;
+    Object.assign(h, extraHeaders || {});
+    return Object.keys(h).length ? h : undefined;
+  }
+
   let info: any;
   try {
     info = await transport.sendMail({
@@ -304,11 +342,8 @@ export async function sendMail(opts: SendMailOptions = {} as SendMailOptions): P
       text: finalText,
       replyTo: replyTo || identity.address,
       attachments,
-      // Bulk mail must offer one-click unsubscribe (Gmail / Yahoo sender rules).
-      ...(campaignId ? {
-        list: { unsubscribe: { url: `mailto:${replyTo || identity.address}?subject=unsubscribe`, comment: 'Unsubscribe' } },
-        headers: { 'X-Campaign-Id': campaignId },
-      } : {}),
+      // Bulk mail must offer one-click unsubscribe (Gmail / Yahoo sender rules, RFC 8058).
+      headers: buildHeaders(),
     });
   } catch (err: any) {
     if (!scheduledEmailId) {

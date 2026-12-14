@@ -108,11 +108,24 @@ describe('employees', () => {
     expectStatus(await api('GET', '/employees?status=NOPE', undefined, { token }), 400);
   });
 
+  test('database-paged sorts and in-memory sorts return the same rows and totals', async () => {
+    const byName = await api('GET', `/employees?search=${TAG}&sort=name&dir=asc&limit=100`, undefined, { token });
+    const byCompliance = await api('GET', `/employees?search=${TAG}&sort=compliance&limit=100`, undefined, { token });
+    expectStatus(byName, 200);
+    expectStatus(byCompliance, 200);
+    assert.equal(byName.data.total, byCompliance.data.total);
+    assert.deepEqual(byName.data.data.map((e: any) => e.id).sort(), byCompliance.data.data.map((e: any) => e.id).sort());
+    // compliance is computed for database-paged rows too
+    assert.ok(byName.data.data.every((e: any) => typeof e.compliance?.score === 'number'));
+  });
+
   test('gets one employee with related records, 404 for unknown', async () => {
     const res = await api('GET', `/employees/${created[0]}`, undefined, { token });
     expectStatus(res, 200);
     assert.equal(res.data.id, created[0]);
-    for (const k of ['attendances', 'leaves', 'payrolls', 'documents']) assert.ok(Array.isArray(res.data[k]), k);
+    // HR revamp: attendance/leave/payroll have their own endpoints; detail embeds documents etc.
+    for (const k of ['documents', 'assets', 'cases', 'reviews']) assert.ok(Array.isArray(res.data[k]), k);
+    for (const k of ['compliance', 'pay']) assert.equal(typeof res.data[k], 'object', k);
     expectStatus(await api('GET', '/employees/does-not-exist', undefined, { token }), 404);
   });
 

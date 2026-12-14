@@ -3,7 +3,7 @@
  * (they return new objects) so the editor's undo history can keep snapshots.
  */
 import { COLUMN_DEF, ELEMENT_BY_TYPE, SECTION_DEF } from './elements';
-import { DEFAULT_SEO, DEFAULT_SETTINGS, type Device, type PBNode, type PageDoc, type StyleProps } from './types';
+import { DEFAULT_SEO, DEFAULT_SERVICE, DEFAULT_SETTINGS, PAGE_KINDS, type Device, type PBNode, type PageDoc, type PageKind, type StyleProps } from './types';
 
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 
@@ -103,9 +103,12 @@ export function normalizeDoc(raw: any): PageDoc {
   // Ids must be unique: CSS classes and editor selection key on them.
   const dedupe = (n: PBNode) => { if (seen.has(n.id)) n.id = newId(); seen.add(n.id); n.children?.forEach(dedupe); };
   sections.forEach(dedupe);
+  const rawSettings = d.settings && typeof d.settings === 'object' ? d.settings : {};
+  const kind = (PAGE_KINDS.some(([k]) => k === rawSettings.kind) ? rawSettings.kind : 'page') as PageKind;
+  const svc = rawSettings.service && typeof rawSettings.service === 'object' ? rawSettings.service : {};
   return {
     version: 1,
-    settings: { ...DEFAULT_SETTINGS, ...(d.settings && typeof d.settings === 'object' ? d.settings : {}) },
+    settings: { ...DEFAULT_SETTINGS, ...rawSettings, kind, service: { ...DEFAULT_SERVICE, ...svc } },
     seo: { ...DEFAULT_SEO, ...(d.seo && typeof d.seo === 'object' ? d.seo : {}) },
     sections,
   };

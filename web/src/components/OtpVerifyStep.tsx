@@ -2,7 +2,8 @@
 import { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import toast from 'react-hot-toast';
-import { MailCheck, Loader2, RotateCw } from 'lucide-react';
+import { MailCheck, RotateCw } from 'lucide-react';
+import { Spinner } from '@/components/ui/Loaders';
 
 const API = process.env.NEXT_PUBLIC_API_URL || '';
 
@@ -62,6 +63,7 @@ export default function OtpVerifyStep({ email, purpose, onVerified }: Props) {
   }, [cooldown]);
 
   async function verify() {
+    if (verifying) return;
     if (code.length !== 6) { toast.error('Enter the 6-digit code'); return; }
     setVerifying(true);
     try {
@@ -108,7 +110,7 @@ export default function OtpVerifyStep({ email, purpose, onVerified }: Props) {
 
         <button onClick={verify} disabled={verifying || code.length !== 6} className="btn-primary w-full justify-center disabled:opacity-60">
           {verifying ? (
-            <><Loader2 size={15} className="animate-spin" /> Verifying…</>
+            <><Spinner size={15} onDark /> Verifying…</>
           ) : (
             'Verify Code'
           )}
@@ -121,8 +123,8 @@ export default function OtpVerifyStep({ email, purpose, onVerified }: Props) {
             disabled={cooldown > 0 || sending}
             className="text-xs text-gray-400 hover:text-primary-500 disabled:hover:text-gray-400 disabled:opacity-60 inline-flex items-center gap-1.5"
           >
-            <RotateCw size={11} className={sending ? 'animate-spin' : ''} />
-            {cooldown > 0 ? `Resend code in ${cooldown}s` : sentOnce ? 'Resend code' : 'Send code'}
+            {sending ? <Spinner size={11} /> : <RotateCw size={11} />}
+            {sending ? 'Sending code…' : cooldown > 0 ? `Resend code in ${cooldown}s` : sentOnce ? 'Resend code' : 'Send code'}
           </button>
         </div>
       </div>

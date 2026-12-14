@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { Briefcase, MapPin, DollarSign, Clock, Search, ArrowRight } from 'lucide-react';
-import { useFindJobs, ApplyButton, formatSalary, postedDate } from './_components/jobs';
+import { useFindJobs, ApplyButton, formatSalary, postedDate, JobListSkeleton } from './_components/jobs';
 
 export default function FindJobsPage() {
   const { jobs, isLoading } = useFindJobs();
@@ -28,9 +28,7 @@ export default function FindJobsPage() {
           placeholder="Search by job title, company or location…" className="input pl-9 text-sm" />
       </div>
 
-      {isLoading && (
-        <div className="text-center py-12 text-gray-400 text-sm">Loading jobs…</div>
-      )}
+      {isLoading && <JobListSkeleton />}
 
       {!isLoading && filtered.length === 0 && (
         <div className="text-center py-16">
@@ -44,7 +42,7 @@ export default function FindJobsPage() {
         {filtered.map(job => {
           const salary = formatSalary(job);
           return (
-            <div key={job.id} className="bg-white rounded-2xl border border-gray-200 p-5">
+            <div key={job.id} className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-5">
               <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
                 <div className="flex-1 min-w-0">
                   <Link href={`/candidate/find-jobs/${job.id}`} className="font-bold text-gray-900 text-base leading-snug hover:text-primary-500">

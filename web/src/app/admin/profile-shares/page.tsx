@@ -1,8 +1,9 @@
 'use client';
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import api from '@/lib/api';
+import { useCan } from '@/lib/auth';
 import DataTable from '@/components/admin/DataTable';
 import Link from 'next/link';
 import { Eye } from 'lucide-react';
@@ -22,7 +23,7 @@ const STATUSES = ['SENT', 'VIEWED', 'DOWNLOADED', 'SHORTLISTED', 'REJECTED', 'IN
 
 const columns = [
   {
-    key: 'candidate', label: 'Candidate',
+    key: 'candidate', label: 'Candidate', primary: true,
     render: (v: any) => (
       <div className="flex items-center gap-2">
         <div className="w-7 h-7 rounded-full bg-primary-100 text-primary-600 text-xs font-bold flex items-center justify-center shrink-0">
@@ -33,27 +34,29 @@ const columns = [
     ),
     exportValue: (r: any) => `${r.candidate?.firstName || ''} ${r.candidate?.lastName || ''}`.trim(),
   },
-  { key: 'client', label: 'Company', render: (v: any) => v?.companyName || '—', exportValue: (r: any) => r.client?.companyName || '' },
-  { key: 'job', label: 'Job', render: (v: any) => v?.title || <span className="text-gray-400">General</span> },
-  { key: 'method', label: 'Method' },
+  { key: 'client', label: 'Company', hideBelow: 'lg', render: (v: any) => v?.companyName || '—', exportValue: (r: any) => r.client?.companyName || '' },
+  { key: 'job', label: 'Job', hideBelow: 'xl', render: (v: any) => v?.title || <span className="text-gray-400">General</span> },
+  { key: 'method', label: 'Method', hideBelow: '2xl' },
   {
-    key: 'status', label: 'Status',
+    key: 'status', label: 'Status', nowrap: true,
     render: (v: string) => <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${STATUS_COLORS[v] || 'bg-gray-100 text-gray-600'}`}>{v?.replace(/_/g, ' ')}</span>,
   },
-  { key: 'sentByUser', label: 'Sent By', render: (v: any) => v?.name || '—' },
-  { key: 'sentAt', label: 'Sent', render: (v: string) => new Date(v).toLocaleDateString('en-AE', { day: 'numeric', month: 'short', year: 'numeric' }) },
+  { key: 'sentByUser', label: 'Sent By', hideBelow: '2xl', render: (v: any) => v?.name || '—' },
+  { key: 'sentAt', label: 'Sent', nowrap: true, render: (v: string) => new Date(v).toLocaleDateString('en-AE', { day: 'numeric', month: 'short', year: 'numeric' }) },
 ];
 
 export default function ProfileSharesPage() {
   const router = useRouter();
+  const can = useCan();
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState('');
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isPlaceholderData } = useQuery({
     queryKey: ['profile-shares-list', page, status],
     queryFn: () => api.get('/profile-shares', { params: { page, limit: 20, status: status || undefined } }).then(r => r.data),
     staleTime: 0,
-    refetchInterval: 20000,
+    refetchInterval: 60_000, // was 20s; pauses while the tab is hidden
+    placeholderData: keepPreviousData,
   });
 
   return (
@@ -65,11 +68,13 @@ export default function ProfileSharesPage() {
       page={page}
       limit={20}
       isLoading={isLoading}
+      isFetching={isPlaceholderData}
       onPageChange={setPage}
-      onAdd={() => router.push('/admin/profile-shares/bulk')}
+      // Sending shares needs candidates.edit (profileShares.controller).
+      onAdd={can('candidates', 'edit') ? () => router.push('/admin/profile-shares/bulk') : undefined}
       addLabel="Bulk Share"
       extraActions={
-        <select value={status} onChange={e => setStatus(e.target.value)} className="border border-gray-200 rounded-lg text-sm px-3 py-2">
+        <select data-tour="shares-status-filter" value={status} onChange={e => setStatus(e.target.value)} className="border border-gray-200 rounded-lg text-sm px-3 py-2">
           <option value="">All statuses</option>
           {STATUSES.map(s => <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>)}
         </select>

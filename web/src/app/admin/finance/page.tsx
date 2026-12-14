@@ -2,25 +2,26 @@
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import api from '@/lib/api';
+import { Skeleton, StatSkeleton } from '@/components/ui/Loaders';
 import { useSettings } from '@/lib/useSettings';
 import {
   DollarSign, TrendingUp, TrendingDown, Receipt, Wallet, PieChart as PieChartIcon,
-  FileText, Landmark, Target, BarChart2, ArrowRight,
+  FileText, Landmark, Target, BarChart2, ArrowRight, Clock, AlertCircle, Scale,
 } from 'lucide-react';
 import {
   ComposedChart, Bar, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceLine,
 } from 'recharts';
 
-function KpiCard({ label, value, icon: Icon, color = '#6366f1', sub }: any) {
+function KpiCard({ label, value, icon: Icon, color = '#102638', sub }: any) {
   return (
-    <div className="bg-white rounded-xl border border-gray-100 p-5 flex items-start justify-between">
+    <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white p-5 flex items-start justify-between shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)]">
       <div>
         <p className="text-xs font-medium text-gray-500 mb-1">{label}</p>
         <p className="text-xl font-black text-gray-900">{value}</p>
         {sub && <p className="text-xs text-gray-400 mt-1">{sub}</p>}
       </div>
-      <div className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0" style={{ background: color }}>
-        <Icon size={18} className="text-white" />
+      <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0" style={{ background: `${color}1F`, boxShadow: `inset 0 0 0 1px ${color}33` }}>
+        <Icon size={18} style={{ color }} />
       </div>
     </div>
   );
@@ -67,42 +68,66 @@ export default function FinanceOverviewPage() {
   const cashflow = data?.cashflow;
 
   return (
-    <div className="p-5 min-h-screen bg-gray-50 space-y-6">
+    <div className="p-5 min-h-screen space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-gray-900">Finance Overview</h1>
         <p className="text-xs text-gray-400 mt-0.5">Financial Year {year} · Revenue, expenses, cash flow & budgets at a glance</p>
       </div>
 
       {isLoading ? (
-        <div className="flex items-center justify-center h-40">
-          <div className="w-7 h-7 border-2 border-primary-200 border-t-primary-500 rounded-full animate-spin" />
+        <div role="status" aria-label="Loading finance overview" className="space-y-6">
+          <StatSkeleton count={6} className="xl:grid-cols-6 gap-4" />
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <Skeleton className="h-64 rounded-xl" />
+            <Skeleton className="h-64 rounded-xl lg:col-span-2" />
+          </div>
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            {Array.from({ length: 10 }, (_, i) => <Skeleton key={i} className="h-[66px] rounded-xl" />)}
+          </div>
         </div>
       ) : (
         <>
           {/* KPI tiles */}
-          <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
-            <KpiCard label="Revenue" value={fmtCurrency(revenue)} icon={TrendingUp} color="#6366f1" />
-            <KpiCard label="Total Expenses" value={fmtCurrency(totalExpenses)} icon={Receipt} color="#f59e0b" />
-            <KpiCard label="Payroll Expense" value={fmtCurrency(payrollExpense)} icon={DollarSign} color="#8b5cf6" />
+          <div data-tour="finance-kpis" className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+            <KpiCard label="Revenue" value={fmtCurrency(revenue)} icon={TrendingUp} color="#102638" />
+            <KpiCard label="Total Expenses" value={fmtCurrency(totalExpenses)} icon={Receipt} color="#C3A16A" />
+            <KpiCard label="Payroll Expense" value={fmtCurrency(payrollExpense)} icon={DollarSign} color="#8A6D42" />
             <KpiCard
               label="Net Profit"
               value={fmtCurrency(netProfit)}
               icon={netProfit >= 0 ? TrendingUp : TrendingDown}
-              color={netProfit >= 0 ? '#10b981' : '#ef4444'}
+              color={netProfit >= 0 ? '#1F8A57' : '#D23A4C'}
             />
-            <KpiCard label="Cash Position" value={fmtCurrency(cashPosition)} icon={Wallet} color="#0ea5e9" />
+            <KpiCard label="Cash Position" value={fmtCurrency(cashPosition)} icon={Wallet} color="#5F7891" />
             <KpiCard
               label="Budget Utilization"
               value={budgetUtilization !== null ? `${budgetUtilization}%` : '—'}
               icon={PieChartIcon}
-              color="#ec4899"
+              color="#D2B88C"
               sub={budgetVsActual.length ? `${budgetVsActual.length} categories` : 'No budgets set'}
             />
           </div>
 
+          {/* Receivables */}
+          {data?.receivables && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <Link href="/admin/finance/ar-aging" className="block hover:opacity-90">
+                <KpiCard label="Receivables outstanding" value={fmtCurrency(data.receivables.outstanding)} icon={Clock} color="#C3A16A"
+                  sub={`${data.receivables.clients} client${data.receivables.clients === 1 ? '' : 's'} · AR aging →`} />
+              </Link>
+              <Link href="/admin/finance/ar-aging" className="block hover:opacity-90">
+                <KpiCard label="Overdue receivables" value={fmtCurrency(data.receivables.overdue)} icon={AlertCircle}
+                  color={data.receivables.overdue > 0 ? '#D23A4C' : '#1F8A57'} sub="Past due date" />
+              </Link>
+              <Link href="/admin/finance/profit-loss" className="block hover:opacity-90">
+                <KpiCard label="Accounting basis" value="Accrual" icon={Scale} color="#102638" sub="Revenue & costs net of VAT, from the ledger →" />
+              </Link>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
             {/* P&L summary */}
-            <div className="bg-white rounded-xl border border-gray-100 p-6">
+            <div data-tour="finance-pl-summary" className="bg-white rounded-xl border border-gray-100 p-6">
               <h3 className="font-semibold text-gray-900 mb-4">P&amp;L Summary</h3>
               <div className="space-y-3 text-sm">
                 <div className="flex items-center justify-between">
@@ -133,7 +158,7 @@ export default function FinanceOverviewPage() {
             </div>
 
             {/* Cash flow chart */}
-            <div className="lg:col-span-2 bg-white rounded-xl border border-gray-100 p-6">
+            <div data-tour="finance-cashflow-chart" className="lg:col-span-2 bg-white rounded-xl border border-gray-100 p-6">
               <div className="flex items-center justify-between mb-3">
                 <h3 className="font-semibold text-gray-900">Cash Flow Trend</h3>
                 <span className="text-xs text-gray-400 font-mono">{settings.currency}</span>
@@ -167,11 +192,11 @@ export default function FinanceOverviewPage() {
                       cursor={{ fill: '#f9fafb' }} />
                     <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 11 }} />
                     <ReferenceLine y={0} stroke="#d1d5db" />
-                    <Bar dataKey="in" fill="#10b981" fillOpacity={0.8} name="Cash In" radius={[4, 4, 0, 0]} maxBarSize={28} />
-                    <Bar dataKey="out" fill="#ef4444" fillOpacity={0.8} name="Cash Out" radius={[4, 4, 0, 0]} maxBarSize={28} />
+                    <Bar dataKey="in" fill="#1F8A57" fillOpacity={0.8} name="Cash In" radius={[4, 4, 0, 0]} maxBarSize={28} />
+                    <Bar dataKey="out" fill="#D23A4C" fillOpacity={0.8} name="Cash Out" radius={[4, 4, 0, 0]} maxBarSize={28} />
                     {/* Straight segments: monthly totals are discrete points, so smoothing would invent values between months. */}
-                    <Line type="linear" dataKey="net" stroke="#6366f1" strokeWidth={2} name="Net"
-                      dot={{ r: 3, fill: '#6366f1' }} activeDot={{ r: 5 }} />
+                    <Line type="linear" dataKey="net" stroke="#102638" strokeWidth={2} name="Net"
+                      dot={{ r: 3, fill: '#102638' }} activeDot={{ r: 5 }} />
                   </ComposedChart>
                 </ResponsiveContainer>
               ) : (
@@ -186,7 +211,7 @@ export default function FinanceOverviewPage() {
           </div>
 
           {/* Quick links */}
-          <div>
+          <div data-tour="finance-quick-links">
             <h2 className="text-sm font-bold text-gray-500 uppercase tracking-wide mb-3">Quick Links</h2>
             <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
               <QuickLink href="/admin/finance/expenses" label="Expenses" icon={Receipt} />
@@ -194,6 +219,11 @@ export default function FinanceOverviewPage() {
               <QuickLink href="/admin/finance/budgets" label="Budgets" icon={Target} />
               <QuickLink href="/admin/crm/invoices" label="Invoices" icon={FileText} />
               <QuickLink href="/admin/payroll" label="Payroll" icon={DollarSign} />
+              <QuickLink href="/admin/finance/profit-loss" label="Profit & Loss" icon={TrendingUp} />
+              <QuickLink href="/admin/finance/balance-sheet" label="Balance Sheet" icon={Scale} />
+              <QuickLink href="/admin/finance/vat" label="VAT Return" icon={Receipt} />
+              <QuickLink href="/admin/finance/journal" label="Journal" icon={BarChart2} />
+              <QuickLink href="/admin/finance/statements" label="Client Statements" icon={FileText} />
             </div>
           </div>
         </>

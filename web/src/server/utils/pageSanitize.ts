@@ -139,6 +139,17 @@ export function sanitizePageDoc(raw: unknown): PageDoc {
   doc.sections.forEach(cleanNode);
   doc.settings.customCss = cleanCss(doc.settings.customCss, 50_000);
   doc.settings.contentWidth = Math.max(640, Math.min(2400, Number(doc.settings.contentWidth) || 1240));
+  const sv = doc.settings.service;
+  const str = (v: unknown, max: number) => String(v ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').slice(0, max);
+  doc.settings.service = {
+    title: str(sv.title, 140), tagline: str(sv.tagline, 160), summary: str(sv.summary, 600),
+    icon: str(sv.icon, 40).replace(/[^\w]/g, '') || 'Briefcase',
+    image: String(cleanUrl(sv.image) || '').slice(0, 2000),
+    category: str(sv.category, 60), highlights: str(sv.highlights, 1200), badge: str(sv.badge, 30),
+    accent: /^(#[0-9a-f]{3,8}|[a-z-]{2,20}|rgba?\([\d\s.,%/]+\))$/i.test(String(sv.accent || '')) ? String(sv.accent) : '',
+    order: Math.max(-9999, Math.min(9999, Math.round(Number(sv.order) || 0))),
+    listed: sv.listed !== false, featured: !!sv.featured,
+  };
   doc.seo = {
     title: String(doc.seo.title || '').slice(0, 160),
     description: String(doc.seo.description || '').slice(0, 400),

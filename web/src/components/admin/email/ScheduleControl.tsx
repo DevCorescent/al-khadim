@@ -11,7 +11,7 @@ interface ScheduleControlProps {
 /** Send-now / schedule-for-later toggle + datetime picker, lifted out of the original Email Center composer. */
 export default function ScheduleControl({ mode, onModeChange, sendAt, onSendAtChange }: ScheduleControlProps) {
   return (
-    <div className="space-y-3">
+    <div data-tour="email-schedule-control" className="space-y-3">
       <div className="flex gap-1 bg-gray-100 rounded-xl p-1 w-fit">
         {(['now', 'schedule'] as const).map(m => (
           <button key={m} type="button" onClick={() => onModeChange(m)}

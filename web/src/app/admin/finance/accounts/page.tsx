@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import api from '@/lib/api';
+import { CardGridSkeleton, Spinner } from '@/components/ui/Loaders';
 import Modal from '@/components/admin/Modal';
 import toast from 'react-hot-toast';
 import { useSettings } from '@/lib/useSettings';
@@ -78,25 +79,22 @@ export default function AccountsPage() {
         <h2 className="text-lg font-bold text-gray-900">Bank & Cash Accounts</h2>
         <div className="flex items-center gap-2">
           <button
+            data-tour="accounts-transfer"
             onClick={() => setTransferModal(true)}
             className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 border border-gray-200 bg-white px-3 py-2 rounded-xl hover:bg-gray-50 transition-colors"
           >
             <ArrowLeftRight size={14} /> Transfer Funds
           </button>
-          <button onClick={() => { setNewType('BANK'); setNewModal(true); }} className="btn-primary text-sm py-2 px-4">
+          <button data-tour="account-new" onClick={() => { setNewType('BANK'); setNewModal(true); }} className="btn-primary text-sm py-2 px-4">
             <Plus size={14} /> New Account
           </button>
         </div>
       </div>
 
       {isLoading ? (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <div key={i} className="h-32 bg-white rounded-xl border border-gray-100 animate-pulse" />
-          ))}
-        </div>
+        <CardGridSkeleton count={3} className="lg:grid-cols-3 xl:grid-cols-3" />
       ) : accounts?.length ? (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div data-tour="accounts-grid" className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {accounts.map((a: any) => {
             const meta = TYPE_META[a.type] || TYPE_META.BANK;
             const Icon = meta.icon;
@@ -131,14 +129,14 @@ export default function AccountsPage() {
           })}
         </div>
       ) : (
-        <div className="bg-white rounded-xl border border-gray-100 p-12 text-center text-gray-400">
+        <div data-tour="accounts-grid" className="bg-white rounded-xl border border-gray-100 p-12 text-center text-gray-400">
           No accounts yet. Create your first bank or cash account.
         </div>
       )}
 
       {/* New Account Modal */}
       <Modal isOpen={newModal} onClose={() => setNewModal(false)} title="New Account">
-        <form onSubmit={handleCreate} className="space-y-4">
+        <form data-tour="account-new-form" onSubmit={handleCreate} className="space-y-4">
           <div>
             <label className="label">Name *</label>
             <input name="name" required className="input" placeholder="e.g. Main Operating Account" />
@@ -176,7 +174,7 @@ export default function AccountsPage() {
           <div className="flex justify-end gap-3 pt-2">
             <button type="button" onClick={() => setNewModal(false)} className="px-4 py-2 border border-gray-200 rounded-lg text-sm">Cancel</button>
             <button type="submit" disabled={createAccount.isPending} className="btn-primary text-sm py-2">
-              {createAccount.isPending ? 'Creating...' : 'Create Account'}
+              {createAccount.isPending ? <><Spinner size={14} onDark /> Creating...</> : 'Create Account'}
             </button>
           </div>
         </form>
@@ -184,7 +182,7 @@ export default function AccountsPage() {
 
       {/* Transfer Funds Modal */}
       <Modal isOpen={transferModal} onClose={() => setTransferModal(false)} title="Transfer Funds">
-        <form onSubmit={handleTransfer} className="space-y-4">
+        <form data-tour="accounts-transfer-form" onSubmit={handleTransfer} className="space-y-4">
           <div>
             <label className="label">From Account *</label>
             <select name="fromAccountId" required className="input" defaultValue="">
@@ -214,7 +212,7 @@ export default function AccountsPage() {
           <div className="flex justify-end gap-3 pt-2">
             <button type="button" onClick={() => setTransferModal(false)} className="px-4 py-2 border border-gray-200 rounded-lg text-sm">Cancel</button>
             <button type="submit" disabled={transfer.isPending} className="btn-primary text-sm py-2">
-              {transfer.isPending ? 'Transferring...' : 'Transfer'}
+              {transfer.isPending ? <><Spinner size={14} onDark /> Transferring...</> : 'Transfer'}
             </button>
           </div>
         </form>

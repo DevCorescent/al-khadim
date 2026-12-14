@@ -4,7 +4,8 @@ import { TAG, adminAuth, api, expectStatus, staffWithRole } from './_client';
 import { createEmployee, db, purgeEmployee } from './_hrdb';
 
 // Far-future periods so only this test's data falls inside them.
-const YEAR = 2097;
+// A past year with no other data: attendance can't be marked on future days.
+const YEAR = 2001;
 
 const REPORTS: Record<string, string[]> = {
   '/reports/overview': ['kpis', 'revenueByMonth'],
@@ -169,27 +170,29 @@ describe('reports', () => {
     });
   });
 
-  test('pending revenue = SENT + OVERDUE invoices (regression: used a non-existent PENDING status)', async () => {
+  test('pending revenue = open balances of issued invoices, incl. PARTIALLY_PAID (regression)', async () => {
     const Y = 2093;
     const client = await db.client.create({
       data: { companyName: `Report Client ${TAG}`, contactPerson: 'T', email: `client.${TAG}@example.test`, phone: '+971500000009' },
     });
     try {
       const at = new Date(`${Y}-04-10T12:00:00Z`);
-      const amounts: Record<string, number> = { SENT: 100, OVERDUE: 20, PAID: 3000, DRAFT: 400 };
-      for (const [status, totalAmount] of Object.entries(amounts)) {
-        await db.invoice.create({ data: { invoiceNo: `RPT-${TAG}-${status}`, clientId: client.id, status, totalAmount, createdAt: at } });
+      // [totalAmount, amountPaid]; DRAFT is not issued and never counts.
+      const amounts: Record<string, [number, number]> = { SENT: [100, 0], OVERDUE: [20, 0], PAID: [3000, 3000], DRAFT: [400, 0], PARTIALLY_PAID: [500, 200] };
+      for (const [status, [totalAmount, amountPaid]] of Object.entries(amounts)) {
+        await db.invoice.create({ data: { invoiceNo: `RPT-${TAG}-${status}`, clientId: client.id, status, totalAmount, amountPaid, createdAt: at } });
       }
       const overview = await api('GET', `/reports/overview?year=${Y}`, undefined, { token });
       expectStatus(overview, 200);
-      assert.equal(overview.data.kpis.pendingRevenue, 120);
-      assert.equal(overview.data.kpis.paidRevenue, 3000);
+      assert.equal(overview.data.kpis.pendingRevenue, 420);
+      assert.equal(overview.data.kpis.paidRevenue, 3200);
 
       const revenue = await api('GET', `/reports/revenue?year=${Y}`, undefined, { token });
       expectStatus(revenue, 200);
-      assert.equal(revenue.data.summary.pending, 120);
+      assert.equal(revenue.data.summary.pending, 420);
+      assert.equal(revenue.data.summary.paid, 3200);
       assert.equal(revenue.data.summary.overdue, 20);
-      assert.equal(revenue.data.monthly[3].pending, 120);
+      assert.equal(revenue.data.monthly[3].pending, 420);
     } finally {
       await db.invoice.deleteMany({ where: { clientId: client.id } });
       await db.client.delete({ where: { id: client.id } });

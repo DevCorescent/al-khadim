@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
-import { ChevronDown, Code2, Download, FileImage, FileSpreadsheet, FileText, FileType2, Loader2 } from 'lucide-react';
+import { ChevronDown, Code2, Download, FileImage, FileSpreadsheet, FileText, FileType2 } from 'lucide-react';
+import { Spinner } from '@/components/ui/Loaders';
 import type { PrintInvoice } from './printEngine';
 import type { ExportFormat } from './exportInvoice';
 
@@ -44,10 +45,10 @@ export default function DownloadMenu({ getInvoice, className = '', compact = fal
   }
 
   return (
-    <div ref={ref} className={`relative ${className}`}>
+    <div ref={ref} data-tour="invoice-download" className={`relative ${className}`}>
       <button type="button" onClick={() => setOpen(o => !o)} disabled={!!busy} aria-haspopup="menu" aria-expanded={open}
         className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 border border-gray-200 bg-white px-3 py-1.5 rounded-xl hover:bg-gray-50 transition-colors disabled:opacity-70">
-        {busy ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
+        {busy ? <Spinner size={12} /> : <Download size={12} />}
         {busy ? `Preparing ${busy.toUpperCase()}…` : compact ? '' : 'Download'}
         {!busy && <ChevronDown size={12} className={`transition ${open ? 'rotate-180' : ''}`} />}
       </button>

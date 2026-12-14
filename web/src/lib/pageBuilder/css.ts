@@ -50,13 +50,13 @@ export function fontStackFor(name?: string): string {
 
 export const SHADOWS: Record<string, string> = {
   none: 'none',
-  xs: '0 1px 2px rgba(6,30,38,.06)',
-  sm: '0 2px 8px -2px rgba(6,30,38,.10), 0 1px 2px rgba(6,30,38,.06)',
-  md: '0 10px 24px -8px rgba(6,30,38,.16), 0 2px 6px rgba(6,30,38,.06)',
-  lg: '0 22px 44px -16px rgba(6,30,38,.24), 0 4px 10px rgba(6,30,38,.06)',
-  xl: '0 34px 70px -24px rgba(6,30,38,.32)',
-  '2xl': '0 50px 100px -30px rgba(6,30,38,.42)',
-  inner: 'inset 0 2px 10px rgba(6,30,38,.12)',
+  xs: '0 1px 2px rgba(8,21,32,.06)',
+  sm: '0 2px 8px -2px rgba(8,21,32,.10), 0 1px 2px rgba(8,21,32,.06)',
+  md: '0 10px 24px -8px rgba(8,21,32,.16), 0 2px 6px rgba(8,21,32,.06)',
+  lg: '0 22px 44px -16px rgba(8,21,32,.24), 0 4px 10px rgba(8,21,32,.06)',
+  xl: '0 34px 70px -24px rgba(8,21,32,.32)',
+  '2xl': '0 50px 100px -30px rgba(8,21,32,.42)',
+  inner: 'inset 0 2px 10px rgba(8,21,32,.12)',
   glow: '0 0 0 1px rgb(var(--hp-primary) / .15), 0 12px 40px -8px rgb(var(--hp-primary) / .45)',
   gold: '0 0 0 1px rgb(var(--hp-gold) / .25), 0 12px 40px -10px rgb(var(--hp-gold) / .5)',
 };

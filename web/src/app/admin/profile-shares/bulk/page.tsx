@@ -1,8 +1,9 @@
 'use client';
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useMutation } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { Skeleton, Spinner } from '@/components/ui/Loaders';
 import toast from 'react-hot-toast';
 import { SHAREABLE_FIELD_GROUPS } from '@/lib/shareableFields';
 import {
@@ -34,7 +35,8 @@ export default function BulkShareCandidatesPage() {
   const [method, setMethod] = useState<'PORTAL' | 'EMAIL' | 'BOTH'>('BOTH');
   const [message, setMessage] = useState('');
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isPlaceholderData } = useQuery({
+    placeholderData: keepPreviousData,
     queryKey: ['bulk-candidates', search, status, skills, nationality, minExperience, page],
     queryFn: () => api.get('/candidates', {
       params: {
@@ -128,7 +130,7 @@ export default function BulkShareCandidatesPage() {
       <div className="grid lg:grid-cols-3 gap-5">
         {/* Left: filters + candidate list */}
         <div className="lg:col-span-2 space-y-4">
-          <div className="bg-white rounded-2xl border border-gray-200 p-4 grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div data-tour="bulk-share-filters" className="bg-white rounded-2xl border border-gray-200 p-4 grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <div className="relative sm:col-span-2 lg:col-span-1">
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
               <input value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} placeholder="Search name/email…"
@@ -148,15 +150,20 @@ export default function BulkShareCandidatesPage() {
 
           <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
             <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
-              <button onClick={toggleAllOnPage} className="flex items-center gap-2 text-xs font-semibold text-gray-600 hover:text-gray-900">
+              <button data-tour="bulk-share-select-all" onClick={toggleAllOnPage} className="flex items-center gap-2 text-xs font-semibold text-gray-600 hover:text-gray-900">
                 {allOnPageSelected ? <CheckSquare size={15} className="text-primary-500" /> : <Square size={15} className="text-gray-400" />}
                 Select all on page
               </button>
-              <span className="text-xs text-gray-400">{total} candidate{total !== 1 ? 's' : ''} match filters</span>
+              <span className="inline-flex items-center gap-1.5 text-xs text-gray-400">{isPlaceholderData && <Spinner size={12} />}{isLoading ? 'Loading…' : `${total} candidate${total !== 1 ? 's' : ''} match filters`}</span>
             </div>
-            <div className="divide-y divide-gray-50 max-h-[520px] overflow-y-auto">
+            <div data-tour="bulk-share-candidates" aria-busy={isPlaceholderData || undefined} className={`divide-y divide-gray-50 max-h-[520px] overflow-y-auto transition-opacity ${isPlaceholderData ? 'opacity-60' : ''}`}>
               {isLoading ? (
-                <div className="p-8 text-center text-gray-400 text-sm">Loading…</div>
+                Array.from({ length: 6 }, (_, i) => (
+                  <div key={i} className="flex items-center gap-3 px-4 py-3">
+                    <Skeleton className="h-4 w-4 shrink-0 rounded" /><Skeleton className="h-8 w-8 shrink-0 rounded-full" />
+                    <div className="flex-1 min-w-0 space-y-1.5"><Skeleton className="h-3 w-1/2" /><Skeleton className="h-2.5 w-1/3" /></div>
+                  </div>
+                ))
               ) : candidates.length === 0 ? (
                 <div className="p-8 text-center text-gray-400 text-sm">No candidates match these filters</div>
               ) : candidates.map((c: any) => (
@@ -186,7 +193,7 @@ export default function BulkShareCandidatesPage() {
         </div>
 
         {/* Right: share settings, sticky */}
-        <div className="lg:sticky lg:top-4 h-fit space-y-4">
+        <div data-tour="bulk-share-settings" className="lg:sticky lg:top-4 h-fit space-y-4">
           <div className="bg-white rounded-2xl border border-gray-200 p-4">
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-sm font-bold text-gray-900">{selected.size} selected</h3>
@@ -220,7 +227,7 @@ export default function BulkShareCandidatesPage() {
                 <label className="block text-xs font-semibold text-gray-700 mb-2">
                   Fields to share <span className="text-gray-400 font-normal">— applied to every selected candidate</span>
                 </label>
-                <div className="border border-gray-200 rounded-xl p-3 space-y-2.5 max-h-48 overflow-y-auto">
+                <div data-tour="bulk-share-fields" className="border border-gray-200 rounded-xl p-3 space-y-2.5 max-h-48 overflow-y-auto">
                   {SHAREABLE_FIELD_GROUPS.map(g => (
                     <div key={g.group}>
                       <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">{g.group}</p>
@@ -246,7 +253,7 @@ export default function BulkShareCandidatesPage() {
 
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-2">Delivery</label>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div data-tour="bulk-share-delivery" className="grid grid-cols-3 gap-1.5">
                   {[
                     { v: 'PORTAL', label: 'Portal', icon: Globe },
                     { v: 'EMAIL', label: 'Email', icon: Mail },
@@ -268,9 +275,9 @@ export default function BulkShareCandidatesPage() {
                   placeholder="e.g. Batch of candidates for the HR Manager opening." />
               </div>
 
-              <button onClick={() => bulkShareMutation.mutate()} disabled={!canSubmit || bulkShareMutation.isPending}
-                className="w-full btn-primary justify-center py-3 rounded-xl text-sm disabled:opacity-50">
-                {bulkShareMutation.isPending ? 'Sharing…' : `Share with ${selected.size} Candidate${selected.size !== 1 ? 's' : ''}`}
+              <button data-tour="bulk-share-submit" onClick={() => bulkShareMutation.mutate()} disabled={!canSubmit || bulkShareMutation.isPending}
+                className="w-full btn-primary justify-center py-3 rounded-xl text-sm disabled:opacity-50 inline-flex items-center gap-2">
+                {bulkShareMutation.isPending && <Spinner size={14} onDark />}{bulkShareMutation.isPending ? 'Sharing…' : `Share with ${selected.size} Candidate${selected.size !== 1 ? 's' : ''}`}
               </button>
               {!canSubmit && (
                 <p className="text-xs text-gray-400 text-center">

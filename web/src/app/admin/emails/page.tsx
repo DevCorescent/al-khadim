@@ -2,6 +2,7 @@
 import { useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { useCan } from '@/lib/auth';
 import toast from 'react-hot-toast';
 import Link from 'next/link';
 import { Mail, Send, Clock, Trash2, AtSign, CheckCircle, AlertCircle, ArrowLeft, FileText, FilePlus2, User, Users, ExternalLink } from 'lucide-react';
@@ -9,6 +10,8 @@ import ExportMenu from '@/components/admin/ExportMenu';
 import EmailEditor, { EmailEditorHandle } from '@/components/admin/email/EmailEditor';
 import ScheduleControl from '@/components/admin/email/ScheduleControl';
 import TemplateGallery, { TemplateSummary } from '@/components/admin/email/TemplateGallery';
+import EmailOverview from '@/components/admin/email/EmailOverview';
+import { Spinner, TableSkeleton } from '@/components/ui/Loaders';
 
 const EXPORT_COLUMNS = [
   { key: 'status',  label: 'Status' },
@@ -27,6 +30,7 @@ const STATUS_COLORS: Record<string, string> = {
 
 export default function EmailsPage() {
   const qc = useQueryClient();
+  const canSend = useCan()('emails', 'send');
   const editorRef = useRef<EmailEditorHandle>(null);
 
   const [step, setStep] = useState<'template' | 'compose'>('template');
@@ -43,12 +47,12 @@ export default function EmailsPage() {
   const [recipientMode, setRecipientMode] = useState<'single' | 'group'>('single');
   const [groupId, setGroupId] = useState('');
 
-  const { data: identities = [] } = useQuery<any[]>({
+  const { data: identities = [], isLoading: identitiesLoading } = useQuery<any[]>({
     queryKey: ['email-identities'],
     queryFn: () => api.get('/emails/identities').then(r => r.data),
   });
 
-  const { data: groups = [] } = useQuery<any[]>({
+  const { data: groups = [], isLoading: groupsLoading } = useQuery<any[]>({
     queryKey: ['email-groups', 'compose'],
     queryFn: () => api.get('/emails/groups').then(r => r.data),
   });
@@ -62,7 +66,7 @@ export default function EmailsPage() {
   const { data: scheduled = [], isLoading } = useQuery<any[]>({
     queryKey: ['scheduled-emails'],
     queryFn: () => api.get('/emails/scheduled', { params: { limit: 200 } }).then(r => r.data.data),
-    refetchInterval: 15000,
+    refetchInterval: 60_000, // was 15s; pauses while the tab is hidden
   });
 
   const activeIdentity = identities.find(i => i.module === form.module);
@@ -167,6 +171,7 @@ export default function EmailsPage() {
   });
 
   async function submit(e: React.FormEvent) {
+    if (!canSend) { e.preventDefault(); return; }
     e.preventDefault();
     if (!form.subject) return toast.error('Subject is required');
     if (recipientMode === 'single' && !form.to) return toast.error('Recipient is required');
@@ -203,12 +208,21 @@ export default function EmailsPage() {
           <Mail size={18} />
         </div>
         <div>
-          <h1 className="text-lg font-bold text-gray-900">Email Center</h1>
+          <h1 className="text-lg font-bold text-gray-900">Email Hub</h1>
           <p className="text-xs text-gray-400">
             {step === 'template' ? 'Pick a template to start from, or write a one-off email from scratch' : 'Send now or schedule — each module sends from its own identity'}
           </p>
         </div>
       </div>
+
+      {step === 'template' && <EmailOverview />}
+
+      {step === 'template' && (
+        <div className="flex items-center gap-2 mb-3">
+          <h2 className="text-sm font-bold text-gray-900">Compose a one-off email</h2>
+          <span className="text-[11px] text-gray-400">pick a template or start blank</span>
+        </div>
+      )}
 
       {step === 'template' ? (
         <TemplateGallery
@@ -221,7 +235,7 @@ export default function EmailsPage() {
       ) : (
         <div className="grid lg:grid-cols-3 gap-5">
           {/* Composer */}
-          <form onSubmit={submit} className="lg:col-span-2 bg-white rounded-2xl border border-gray-200 p-5 space-y-4">
+          <form data-tour="emails-compose-form" onSubmit={submit} className="lg:col-span-2 bg-white rounded-2xl border border-gray-200 p-5 space-y-4">
             <div className="flex items-center justify-between">
               <button type="button" onClick={backToTemplates}
                 className="flex items-center gap-1.5 text-xs font-semibold text-gray-400 hover:text-gray-600 transition-colors">
@@ -237,7 +251,8 @@ export default function EmailsPage() {
 
             <div>
               <label className="label">From (module identity)</label>
-              <select className="input" value={form.module} onChange={e => setForm(f => ({ ...f, module: e.target.value }))}>
+              <select className="input disabled:opacity-60" value={form.module} onChange={e => setForm(f => ({ ...f, module: e.target.value }))} disabled={identitiesLoading}>
+                {identitiesLoading && <option value={form.module}>Loading identities…</option>}
                 {identities.map(i => (
                   <option key={i.module} value={i.module}>{i.name} — {i.module}</option>
                 ))}
@@ -252,7 +267,7 @@ export default function EmailsPage() {
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="label mb-0">Recipient</label>
-                <div className="flex gap-1 bg-gray-100 rounded-lg p-0.5">
+                <div data-tour="emails-compose-recipient-mode" className="flex gap-1 bg-gray-100 rounded-lg p-0.5">
                   <button type="button" onClick={() => setRecipientMode('single')}
                     className={`flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-md transition-all ${
                       recipientMode === 'single' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500'
@@ -275,8 +290,8 @@ export default function EmailsPage() {
                 </div>
               ) : (
                 <div>
-                  <select className="input" value={groupId} onChange={e => setGroupId(e.target.value)}>
-                    <option value="">Select a group…</option>
+                  <select className="input disabled:opacity-60" value={groupId} onChange={e => setGroupId(e.target.value)} disabled={groupsLoading}>
+                    <option value="">{groupsLoading ? 'Loading groups…' : 'Select a group…'}</option>
                     {groups.map(g => (
                       <option key={g.id} value={g.id}>{g.name} ({g.memberCount} members)</option>
                     ))}
@@ -286,6 +301,8 @@ export default function EmailsPage() {
                       <p className="text-[11px] text-gray-400 flex items-center gap-1">
                         <Users size={10} /> Sending to <span className="font-semibold text-gray-600">{activeGroup.memberCount} recipients</span>
                       </p>
+                    ) : groupsLoading ? (
+                      <p className="text-[11px] text-gray-400 flex items-center gap-1.5"><Spinner size={10} /> Loading groups…</p>
                     ) : groups.length === 0 ? (
                       <p className="text-[11px] text-gray-400">No saved groups yet — create one on the Groups tab.</p>
                     ) : <span />}
@@ -305,15 +322,17 @@ export default function EmailsPage() {
             </div>
 
             <div className="flex justify-end">
-              <button type="submit" disabled={isSending}
-                className="btn-primary text-sm py-2 flex items-center gap-2 disabled:opacity-60">
-                {scheduleMode === 'now' ? <Send size={14} /> : <Clock size={14} />}
+              {!canSend && <p className="text-xs text-gray-400 self-center">You don’t have permission to send emails.</p>}
+              {canSend && <button data-tour="emails-compose-send" type="submit" disabled={isSending}
+                aria-busy={isSending || undefined}
+                className="btn-primary text-sm py-2 flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed">
+                {isSending ? <Spinner size={14} onDark /> : scheduleMode === 'now' ? <Send size={14} /> : <Clock size={14} />}
                 {isSending
                   ? (scheduleMode === 'now' ? 'Sending…' : 'Scheduling…')
                   : (scheduleMode === 'now'
                       ? (recipientMode === 'group' ? 'Send to Group' : 'Send Email')
                       : (recipientMode === 'group' ? 'Schedule for Group' : 'Schedule Email'))}
-              </button>
+              </button>}
             </div>
           </form>
 
@@ -321,6 +340,7 @@ export default function EmailsPage() {
           <div className="bg-white rounded-2xl border border-gray-200 p-5">
             <h3 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-3">Module Identities</h3>
             <div className="space-y-2 max-h-[420px] overflow-y-auto scrollbar-none">
+              {identitiesLoading && <TableSkeleton rows={5} cols={2} header={false} className="border-0 rounded-none" />}
               {identities.map(i => (
                 <div key={i.module} className="flex items-center justify-between gap-2 text-xs border-b border-gray-50 pb-2 last:border-0">
                   <div className="min-w-0">
@@ -336,7 +356,7 @@ export default function EmailsPage() {
       )}
 
       {/* Scheduled / history */}
-      <div className="bg-white rounded-2xl border border-gray-200 mt-5 overflow-hidden">
+      <div data-tour="emails-scheduled-list" className="bg-white rounded-2xl border border-gray-200 mt-5 overflow-hidden">
         <div className="px-5 py-3 border-b border-gray-100 flex items-center justify-between">
           <h3 className="text-sm font-bold text-gray-900">Scheduled &amp; Sent</h3>
           <div className="flex items-center gap-2">
@@ -346,50 +366,59 @@ export default function EmailsPage() {
         </div>
 
         {isLoading ? (
-          <div className="p-8 text-center text-gray-400 text-sm">Loading…</div>
+          <TableSkeleton rows={5} cols={6} className="border-0 rounded-none" />
         ) : scheduled.length === 0 ? (
           <div className="p-10 text-center text-gray-400 text-sm">No scheduled emails yet</div>
         ) : (
-          <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-[10px] font-bold text-gray-400 uppercase tracking-wider bg-gray-50">
-                  <th className="px-4 py-2">Status</th>
-                  <th className="px-4 py-2">Module</th>
-                  <th className="px-4 py-2">To</th>
-                  <th className="px-4 py-2">Subject</th>
-                  <th className="px-4 py-2">Send At</th>
-                  <th className="px-4 py-2"></th>
+                  <th className="px-3 py-2">Status</th>
+                  <th className="hidden xl:table-cell px-3 py-2">Module</th>
+                  <th className="hidden lg:table-cell px-3 py-2">To</th>
+                  <th className="px-3 py-2">Subject</th>
+                  <th className="hidden sm:table-cell px-3 py-2 whitespace-nowrap">Send At</th>
+                  <th className="px-3 py-2"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
-                {scheduled.map(e => (
+                {scheduled.map(e => {
+                  const sendAt = new Date(e.sendAt).toLocaleString('en-AE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+                  return (
                   <tr key={e.id} className="hover:bg-gray-50">
-                    <td className="px-4 py-2.5">
+                    <td className="px-3 py-2.5 whitespace-nowrap align-top">
                       <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full ${STATUS_COLORS[e.status] || 'bg-gray-100 text-gray-600'}`}>
                         {e.status === 'SENT' ? <CheckCircle size={10} /> : e.status === 'FAILED' ? <AlertCircle size={10} /> : <Clock size={10} />}
                         {e.status}
                       </span>
                     </td>
-                    <td className="px-4 py-2.5 text-xs font-mono text-gray-500">{e.module}</td>
-                    <td className="px-4 py-2.5 text-gray-700">{e.to}</td>
-                    <td className="px-4 py-2.5 text-gray-700 max-w-[220px] truncate">{e.subject}</td>
-                    <td className="px-4 py-2.5 text-xs text-gray-500">
-                      {new Date(e.sendAt).toLocaleString('en-AE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                    <td className="hidden xl:table-cell px-3 py-2.5 text-xs font-mono text-gray-500 whitespace-nowrap align-top">{e.module}</td>
+                    <td className="hidden lg:table-cell px-3 py-2.5 text-gray-700 align-top">
+                      <div className="max-w-[16rem] truncate" title={e.to}>{e.to}</div>
                     </td>
-                    <td className="px-4 py-2.5 text-right">
-                      {e.status === 'PENDING' && (
-                        <button onClick={() => cancel.mutate(e.id)} title="Cancel"
-                          className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors">
-                          <Trash2 size={13} />
+                    <td className="px-3 py-2.5 text-gray-700 max-w-0 w-full align-top">
+                      <div className="truncate" title={e.subject}>{e.subject}</div>
+                      <div className="lg:hidden text-xs text-gray-500 truncate" title={e.to}>{e.to}</div>
+                      <div className="xl:hidden text-[11px] text-gray-400 truncate">
+                        <span className="font-mono">{e.module}</span><span className="sm:hidden"> · {sendAt}</span>
+                      </div>
+                    </td>
+                    <td className="hidden sm:table-cell px-3 py-2.5 text-xs text-gray-500 whitespace-nowrap align-top">
+                      {sendAt}
+                    </td>
+                    <td className="px-3 py-2.5 text-right align-top">
+                      {canSend && e.status === 'PENDING' && (
+                        <button onClick={() => cancel.mutate(e.id)} title="Cancel" disabled={cancel.isPending}
+                          className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+                          {cancel.isPending && cancel.variables === e.id ? <Spinner size={13} label="Cancelling" /> : <Trash2 size={13} />}
                         </button>
                       )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
-          </div>
         )}
       </div>
     </div>

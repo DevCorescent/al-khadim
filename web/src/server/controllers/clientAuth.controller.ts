@@ -2,20 +2,32 @@
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import type { NextRequest } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { assertCompanyAdmin, requireApprovedClient, requireClient } from '../auth';
 import { body, handler, json } from '../http';
 import { rateLimit } from '../rateLimit';
 import { INVITE_EXPIRY_DAYS, sendInviteEmail } from '../utils/clientPortalMail';
 import { redeemTicket } from '../utils/otp';
+import { emitAutomation } from '../automation/events';
 import { sendTemplatedMail } from '../utils/templateRenderer';
+import { consumeRefreshToken, issueRefreshToken, newSessionId, revokeAllSessions, revokeCurrentSession } from '../sessions';
 
 // Shared by /login and /register, as in Express (same instance → same per-IP budget).
-const limiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20 });
+const limiter = rateLimit({ name: 'client-auth', windowMs: 15 * 60 * 1000, max: 20 });
+/** Company sign-up: additionally 10 per IP per hour. */
+const registerLimiter = rateLimit({
+  name: 'company-register', windowMs: 60 * 60 * 1000, max: 10,
+  message: 'Too many registration attempts from your network. Please try again in an hour.',
+});
 
-function generateTokens(clientUserId: string) {
-  const access = jwt.sign({ clientUserId, type: 'client' }, process.env.JWT_SECRET!, { expiresIn: '15m' });
-  const refresh = jwt.sign({ clientUserId, type: 'client' }, process.env.JWT_REFRESH_SECRET!, { expiresIn: '30d' });
+/** Access + refresh token for a new session (one refresh_tokens row per login — src/server/sessions.ts). */
+async function generateTokens(req: NextRequest, clientUserId: string, rotate?: { familyId: string; replaces: string | null }) {
+  const sid = newSessionId();
+  const access = jwt.sign({ clientUserId, type: 'client', sid }, process.env.JWT_SECRET!, { expiresIn: '15m' });
+  const { refreshToken: refresh } = await issueRefreshToken({
+    type: 'client', principalId: clientUserId, payload: { clientUserId, type: 'client' }, expiresIn: '30d', req, sessionId: sid, ...rotate,
+  });
   return { access, refresh };
 }
 
@@ -55,10 +67,10 @@ export const login = handler(async (req) => {
     const valid = await bcrypt.compare(password, clientUser.password);
     if (!valid) return json({ error: 'Invalid credentials' }, 401);
 
-    const { access, refresh } = generateTokens(clientUser.id);
+    const { access, refresh } = await generateTokens(req, clientUser.id);
     await prisma.clientUser.update({
       where: { id: clientUser.id },
-      data: { refreshToken: refresh, lastLogin: new Date() },
+      data: { lastLogin: new Date() },
     });
 
     return json({ accessToken: access, refreshToken: refresh, clientUser: publicClientUser(clientUser) });
@@ -71,6 +83,7 @@ export const login = handler(async (req) => {
 /* ── Register a new business profile (public) ── */
 export const register = handler(async (req) => {
   limiter(req);
+  registerLimiter(req);
   try {
     const b = await body(req);
     const { password, emailVerificationTicket } = b;
@@ -122,10 +135,10 @@ export const register = handler(async (req) => {
       return { newClient, clientUser };
     });
 
-    const { access, refresh } = generateTokens(client.clientUser.id);
+    const { access, refresh } = await generateTokens(req, client.clientUser.id);
     await prisma.clientUser.update({
       where: { id: client.clientUser.id },
-      data: { refreshToken: refresh, lastLogin: new Date() },
+      data: { lastLogin: new Date() },
     });
 
     sendTemplatedMail({
@@ -141,6 +154,10 @@ export const register = handler(async (req) => {
         data: { companyName, contactPerson, email: normalizedEmail },
       }).catch((e) => console.error('admin notify failed', e)))))
       .catch((e) => console.error('admin lookup failed', e));
+
+    void emitAutomation('CLIENT_SIGNED_UP',
+      { type: 'CLIENT', id: client.newClient.id, email: normalizedEmail, name: contactPerson },
+      { companyName, contactPerson, phone, city: city || '' });
 
     return json({
       accessToken: access,
@@ -177,6 +194,7 @@ export const resetPassword = handler(async (req) => {
       prisma.clientUser.update({ where: { id: clientUser.id }, data: { password: hashedPassword, refreshToken: null } }),
       prisma.otpCode.update({ where: { id: otp.id }, data: { ticketUsedAt: new Date() } }),
     ]);
+    await revokeAllSessions('client', clientUser.id, 'password_reset');
 
     return json({ message: 'Password updated. You can now log in.' });
   } catch (err: any) {
@@ -199,12 +217,14 @@ export const refresh = handler(async (req) => {
       include: { client: { select: { isActive: true } } },
     });
     // A deactivated company (or teammate) must not be able to mint new access tokens.
-    if (!clientUser || clientUser.refreshToken !== refreshToken || !clientUser.isActive || !clientUser.client.isActive) {
+    if (!clientUser || !clientUser.isActive || !clientUser.client.isActive) {
       return json({ error: 'Invalid refresh token' }, 401);
     }
+    const session = await consumeRefreshToken('client', clientUser.id, String(refreshToken), clientUser.refreshToken);
+    if (!session) return json({ error: 'Invalid refresh token' }, 401);
+    if (session.legacy) await prisma.clientUser.update({ where: { id: clientUser.id }, data: { refreshToken: null } });
 
-    const { access, refresh } = generateTokens(clientUser.id);
-    await prisma.clientUser.update({ where: { id: clientUser.id }, data: { refreshToken: refresh } });
+    const { access, refresh } = await generateTokens(req, clientUser.id, session);
     return json({ accessToken: access, refreshToken: refresh });
   } catch {
     return json({ error: 'Invalid refresh token' }, 401);
@@ -214,7 +234,10 @@ export const refresh = handler(async (req) => {
 /* ── Logout ── */
 export const logout = handler(async (req) => {
   const { clientUser } = await requireClient(req);
-  await prisma.clientUser.update({ where: { id: clientUser.id }, data: { refreshToken: null } });
+  const b = await body(req).catch(() => ({}));
+  // Ends this session only; other devices stay signed in.
+  const found = await revokeCurrentSession(req, 'client', clientUser.id, b?.refreshToken);
+  if (!found && clientUser.refreshToken) await prisma.clientUser.update({ where: { id: clientUser.id }, data: { refreshToken: null } });
   return json({ message: 'Logged out' });
 });
 
@@ -242,6 +265,7 @@ export const changePassword = handler(async (req) => {
       where: { id: clientUser.id },
       data: { password: hashed, refreshToken: null },
     });
+    await revokeAllSessions('client', clientUser.id, 'password_changed');
     return json({ message: 'Password changed successfully' });
   } catch {
     return json({ error: 'Server error' }, 500);
@@ -283,7 +307,8 @@ export const acceptInvite = handler<{ token: string }>(async (req, { params }) =
   }
 
   const hashed = await bcrypt.hash(password, 12);
-  const { access, refresh } = generateTokens(clientUser.id);
+  await revokeAllSessions('client', clientUser.id, 'password_set');
+  const { access, refresh } = await generateTokens(req, clientUser.id);
   const updated = await prisma.clientUser.update({
     where: { id: clientUser.id },
     data: {
@@ -291,7 +316,7 @@ export const acceptInvite = handler<{ token: string }>(async (req, { params }) =
       acceptedAt: new Date(),
       inviteToken: null,
       inviteExpiresAt: null,
-      refreshToken: refresh,
+      refreshToken: null,
       lastLogin: new Date(),
     },
     include: { client: true },
@@ -366,6 +391,7 @@ export const toggleTeammate = handler<{ id: string }>(async (req, { params }) =>
     where: { id: target.id },
     data: { isActive: !target.isActive },
   });
+  if (!updated.isActive) await revokeAllSessions('client', updated.id, 'deactivated');
   return json({ id: updated.id, isActive: updated.isActive });
 });
 
@@ -429,6 +455,7 @@ export const removeTeammate = handler<{ id: string }>(async (req, { params }) =>
 
   try {
     await prisma.clientUser.delete({ where: { id: target.id } });
+    await revokeAllSessions('client', target.id, 'deleted');
     return json({ message: 'Teammate removed' });
   } catch (err: any) {
     // Responded to a profile share, or raised a job request.

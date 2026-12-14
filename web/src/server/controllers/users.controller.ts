@@ -2,7 +2,13 @@
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
 import { Prisma } from '@/generated/prisma/client';
-import { requirePermission } from '../permissions';
+import { assertCanGrant, effectivePermissions, requirePermission } from '../permissions';
+import { invalidateStaffCache } from '../auth';
+import { revokeAllSessions } from '../sessions';
+import { normalizePermissions } from '@/lib/permissionMatrix';
+import { sendMail } from '../utils/mailer';
+import { emailAssetBase } from '../utils/emailTheme';
+import { escapeHtml } from '../validate';
 import { HttpError, body, handler, json, query } from '../http';
 import { FieldError, charLength, fieldError, isEmail, normalizeEmail, str } from './auth.controller';
 
@@ -21,7 +27,38 @@ function parsePermissions(v: any) {
     try { return JSON.parse(v); } catch { throw new HttpError(400, 'permissions must be valid JSON'); }
   }
   if (typeof v !== 'object') throw new HttpError(400, 'permissions must be an object');
-  return v;
+  return normalizePermissions(v);
+}
+
+/** Effective permissions a user would have with these access fields. */
+async function accessOf(role: string, customRole: string | null | undefined, permissions: any) {
+  return effectivePermissions({
+    role: role as any,
+    customRole: customRole ?? null,
+    permissions: permissions === Prisma.DbNull || permissions === undefined ? null : permissions,
+  });
+}
+
+/** 400 when `name` is not an existing custom role. */
+async function assertCustomRole(name: string | null | undefined) {
+  if (!name) return;
+  const exists = await prisma.customRole.findUnique({ where: { name }, select: { id: true } });
+  if (!exists) throw new HttpError(400, `Role "${name}" does not exist`);
+}
+
+/** Welcome email with the sign-in link (and the temporary password when asked). */
+async function sendWelcome(u: { name: string; email: string }, password: string | null, invitedBy: string) {
+  const login = `${emailAssetBase()}/login`;
+  const html = `
+    <h2 style="margin:0 0 12px">Welcome to Al Khadim, ${escapeHtml(u.name)}</h2>
+    <p>${escapeHtml(invitedBy)} has created an account for you on the Al Khadim admin console.</p>
+    <table cellpadding="0" cellspacing="0" style="margin:16px 0;border:1px solid #E5E1D8;border-radius:8px">
+      <tr><td style="padding:10px 14px;color:#5B6878">Email</td><td style="padding:10px 14px;font-weight:700">${escapeHtml(u.email)}</td></tr>
+      ${password ? `<tr><td style="padding:10px 14px;color:#5B6878">Temporary password</td><td style="padding:10px 14px;font-weight:700;font-family:monospace">${escapeHtml(password)}</td></tr>` : ''}
+    </table>
+    <p><a href="${login}" style="display:inline-block;background:#102638;color:#fff;padding:11px 20px;border-radius:8px;text-decoration:none;font-weight:700">Sign in</a></p>
+    ${password ? '<p style="color:#5B6878;font-size:13px">Please change this password after you first sign in.</p>' : '<p style="color:#5B6878;font-size:13px">Your administrator will share your password with you.</p>'}`;
+  await sendMail({ module: 'system', to: u.email, subject: 'Your Al Khadim account is ready', html });
 }
 
 /** Real boolean parsing (the old `Boolean("false")` was true). */
@@ -32,12 +69,16 @@ function parseBool(v: any, field: string): boolean {
 }
 
 /** Loads the target user or throws 404; only a SUPER_ADMIN may manage SUPER_ADMIN accounts. */
-async function loadManageableUser(id: string, me: { role: string }) {
-  const target = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true, isActive: true } });
+async function loadManageableUser(id: string, me: { role: string; customRole: string | null; permissions: any }) {
+  const target = await prisma.user.findUnique({
+    where: { id }, select: { id: true, role: true, isActive: true, customRole: true, permissions: true },
+  });
   if (!target) throw new HttpError(404, 'User not found');
   if (target.role === 'SUPER_ADMIN' && me.role !== 'SUPER_ADMIN') {
     throw new HttpError(403, 'Only Super Admin can manage Super Admin accounts');
   }
+  // Nobody may manage an account that holds more access than they do.
+  await assertCanGrant(me as any, await effectivePermissions(target), 'manage someone with');
   return target;
 }
 
@@ -54,7 +95,7 @@ async function assertNotLastSuperAdmin(
 /* ── List all users ── */
 export const list = handler(async (req) => {
   await requirePermission(req, 'users', 'view');
-  const { search, role, isActive } = query(req);
+  const { search, role, isActive, customRole } = query(req);
   const where: any = {};
   if (search) {
     where.OR = [
@@ -65,8 +106,10 @@ export const list = handler(async (req) => {
   if (role) {
     if (!ROLES.includes(String(role))) return json({ error: 'Invalid role' }, 400);
     where.role = role;
+    where.customRole = null;
   }
-  if (isActive !== undefined) where.isActive = isActive === 'true';
+  if (isActive !== undefined && isActive !== '') where.isActive = isActive === 'true';
+  if (customRole) where.customRole = String(customRole);
 
   const users = await prisma.user.findMany({
     where, select: USER_SELECT, orderBy: { createdAt: 'desc' },
@@ -104,6 +147,11 @@ export const create = handler(async (req) => {
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) return json({ error: 'Email already registered' }, 409);
 
+  const custom = customRole ? String(customRole) : null;
+  await assertCustomRole(custom);
+  const perms = permissions ? parsePermissions(permissions) : Prisma.DbNull;
+  await assertCanGrant(me, await accessOf(role, custom, perms));
+
   const hashed = await bcrypt.hash(String(password), 12);
   try {
     const user = await prisma.user.create({
@@ -111,12 +159,21 @@ export const create = handler(async (req) => {
         name: String(name), email, password: hashed, role,
         phone: phone ? String(phone) : undefined,
         department: department ? String(department) : undefined,
-        customRole: customRole ? String(customRole) : null,
-        permissions: permissions ? parsePermissions(permissions) : Prisma.DbNull,
+        customRole: custom,
+        permissions: perms,
       },
       select: USER_SELECT,
     });
-    return json(user, 201);
+    let invited: boolean | string = false;
+    if (b.sendInvite === true || b.sendInvite === 'true') {
+      try {
+        await sendWelcome(user, b.includePassword === true || b.includePassword === 'true' ? String(password) : null, me.name);
+        invited = true;
+      } catch (e: any) {
+        invited = e?.message || 'Email could not be sent';
+      }
+    }
+    return json({ ...user, invited }, 201);
   } catch (err: any) {
     if (err.code === 'P2002') return json({ error: 'Email already registered' }, 409);
     throw err;
@@ -165,11 +222,21 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
       }
     }
   }
+  if (data.customRole !== undefined) await assertCustomRole(data.customRole);
+  if (data.role !== undefined || data.customRole !== undefined || data.permissions !== undefined) {
+    await assertCanGrant(me, await accessOf(
+      data.role ?? target.role,
+      data.customRole !== undefined ? data.customRole : target.customRole,
+      data.permissions !== undefined ? data.permissions : target.permissions,
+    ));
+  }
   const willBeRole = data.role ?? target.role;
   const willBeActive = data.isActive ?? target.isActive;
   await assertNotLastSuperAdmin(target, willBeRole === 'SUPER_ADMIN' && willBeActive);
 
   const user = await prisma.user.update({ where: { id: target.id }, data, select: USER_SELECT });
+  invalidateStaffCache(target.id);
+  if (target.isActive && data.isActive === false) await revokeAllSessions('staff', target.id, 'deactivated');
   return json(user);
 });
 
@@ -183,6 +250,8 @@ export const resetPassword = handler<{ id: string }>(async (req, { params }) => 
   const hashed = await bcrypt.hash(String(b.newPassword), 12);
   // Revoke the old refresh token so existing sessions can't be extended with it.
   await prisma.user.update({ where: { id: target.id }, data: { password: hashed, refreshToken: null } });
+  await revokeAllSessions('staff', target.id, 'password_reset');
+  invalidateStaffCache(target.id);
   return json({ message: 'Password reset successfully' });
 });
 
@@ -199,6 +268,8 @@ export const toggleActive = handler<{ id: string }>(async (req, { params }) => {
     data: { isActive: !target.isActive },
     select: USER_SELECT,
   });
+  invalidateStaffCache(target.id);
+  if (!updated.isActive) await revokeAllSessions('staff', target.id, 'deactivated');
   return json(updated);
 });
 
@@ -212,12 +283,11 @@ export const remove = handler<{ id: string }>(async (req, { params }) => {
   const target = await loadManageableUser(params.id, me);
   await assertNotLastSuperAdmin(target, false);
   try {
-    // Login audit entries reference the user without a cascade; unless they go too,
-    // any user who had ever logged in could not be deleted.
-    await prisma.$transaction([
-      prisma.auditLog.deleteMany({ where: { userId: target.id } }),
-      prisma.user.delete({ where: { id: target.id } }),
-    ]);
+    // Audit entries keep their actor name/email snapshot; the FK is ON DELETE SET NULL
+    // (migration 20261209110000_audit_logs), so the user's history survives deletion.
+    await prisma.user.delete({ where: { id: target.id } });
+    invalidateStaffCache(target.id);
+    await revokeAllSessions('staff', target.id, 'deleted');
     return json({ message: 'User deleted' });
   } catch (err: any) {
     if (err.code === 'P2003') {

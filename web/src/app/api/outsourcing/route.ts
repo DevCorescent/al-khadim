@@ -1,6 +1,6 @@
-import * as outsourcing from '@/server/controllers/outsourcing.controller';
+import * as c from '@/server/controllers/outsourcing.controller';
 
 export const dynamic = 'force-dynamic';
 
-export const GET = outsourcing.list;
-export const POST = outsourcing.create;
+export const GET = c.list;
+export const POST = c.create;

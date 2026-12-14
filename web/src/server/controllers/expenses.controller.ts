@@ -6,6 +6,9 @@ import { body, handler, HttpError, json, query } from '../http';
 import { parseUpload } from '../upload';
 import { pagination, toDate, toNumber } from '../validate';
 import { deleteUpload } from '../storage';
+import { postExpense, postExpensePayment } from '../accounting/posting';
+import { syncSourceEntry } from '../accounting/ledger';
+import { ensureChartOfAccounts } from '../accounting/chart';
 
 /* ─── helpers ─────────────────────────────────────────────── */
 /** Interactive transactions do several round-trips; allow for a slow database. */
@@ -217,9 +220,17 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
   }
 
   try {
-    const expense = await prisma.expense.update({ where: { id: params.id }, data, include: includeAll });
+    await ensureChartOfAccounts();
+    const expense = await prisma.$transaction(async (tx) => {
+      const saved = await tx.expense.update({ where: { id: params.id }, data, include: includeAll });
+      // Keep the ledger in step (approved/paid expenses are posted; others are unposted).
+      await postExpense(saved.id, { db: tx, userId: user.id });
+      await postExpensePayment(saved.id, { db: tx, userId: user.id });
+      return saved;
+    }, TX_OPTIONS);
     return json(expense);
   } catch (err: any) {
+    if (err instanceof HttpError) throw err;
     return json({ error: err.message }, 400);
   }
 });
@@ -232,11 +243,16 @@ export const approve = handler<{ id: string }>(async (req, { params }) => {
   if (existing.status !== 'DRAFT' && existing.status !== 'PENDING_APPROVAL') {
     return json({ error: `Only draft or pending expenses can be approved (this one is ${existing.status})` }, 400);
   }
-  const expense = await prisma.expense.update({
-    where: { id: params.id },
-    data: { status: 'APPROVED', approvedByUserId: user.id },
-    include: includeAll,
-  });
+  await ensureChartOfAccounts();
+  const expense = await prisma.$transaction(async (tx) => {
+    const saved = await tx.expense.update({
+      where: { id: params.id },
+      data: { status: 'APPROVED', approvedByUserId: user.id },
+      include: includeAll,
+    });
+    await postExpense(saved.id, { db: tx, userId: user.id }); // Dr expense + input VAT, Cr AP
+    return saved;
+  }, TX_OPTIONS);
   return json(expense);
 });
 
@@ -251,6 +267,7 @@ export const pay = handler<{ id: string }>(async (req, { params }) => {
   }
 
   const { accountId, paymentMethod, paymentRef } = await body(req);
+  await ensureChartOfAccounts();
   if (accountId) {
     const account = await prisma.bankAccount.findUnique({ where: { id: accountId } });
     if (!account) return json({ error: 'Account not found' }, 400);
@@ -286,6 +303,8 @@ export const pay = handler<{ id: string }>(async (req, { params }) => {
           },
         });
       }
+      await postExpense(existing.id, { db: tx, userId: user.id });
+      await postExpensePayment(existing.id, { db: tx, userId: user.id }); // Dr AP, Cr bank
       return updated;
     }, TX_OPTIONS);
     return json(expense);
@@ -327,10 +346,15 @@ export const remove = handler<{ id: string }>(async (req, { params }) => {
     return json({ error: 'This expense has a posted payment transaction and cannot be deleted.' }, 400);
   }
   try {
-    await prisma.expense.delete({ where: { id: params.id } });
+    await prisma.$transaction(async (tx) => {
+      await syncSourceEntry('EXPENSE_PAYMENT', params.id, null, { db: tx });
+      await syncSourceEntry('EXPENSE', params.id, null, { db: tx });
+      await tx.expense.delete({ where: { id: params.id } });
+    }, TX_OPTIONS);
     await removeReceipt(existing.receiptPath);
     return json({ message: 'Expense deleted' });
-  } catch {
+  } catch (err: any) {
+    if (err instanceof HttpError) throw err;
     return json({ error: 'Expense not found' }, 404);
   }
 });

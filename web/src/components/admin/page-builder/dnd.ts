@@ -29,7 +29,7 @@ export function startDrag(e: React.DragEvent, p: DragPayload, label?: string) {
     // A compact drag image instead of a ghost of the whole element.
     const ghost = document.createElement('div');
     ghost.textContent = label;
-    ghost.style.cssText = 'position:fixed;top:-100px;left:-100px;padding:6px 12px;border-radius:999px;background:#0F5468;color:#fff;font:600 12px system-ui;box-shadow:0 8px 24px rgba(0,0,0,.25);white-space:nowrap';
+    ghost.style.cssText = 'position:fixed;top:-100px;left:-100px;padding:6px 12px;border-radius:999px;background:#102638;color:#fff;font:600 12px system-ui;box-shadow:0 8px 24px rgba(0,0,0,.25);white-space:nowrap';
     document.body.appendChild(ghost);
     e.dataTransfer.setDragImage(ghost, 12, 14);
     setTimeout(() => ghost.remove(), 0);

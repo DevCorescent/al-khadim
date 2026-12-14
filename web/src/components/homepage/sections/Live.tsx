@@ -66,7 +66,7 @@ export function Jobs({ s }: { s: HomeSection }) {
               const pay = salary(j);
               return (
                 <Link key={j.id} href={`/careers?job=${encodeURIComponent(j.id)}`}
-                  className={`hp-reveal group flex flex-col rounded-hp-card p-6 transition-all duration-300 hover:-translate-y-1 ${card}`}>
+                  className={`hp-reveal hp-spot hp-tilt group flex flex-col rounded-hp-card p-6 ${card}`}>
                   <div className="flex items-start justify-between gap-4 mb-4">
                     <span className={`text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full ${dark ? 'bg-hp-gold/15 text-hp-gold' : 'bg-hp-primary/10 text-hp-primary'}`}>
                       {pretty(j.jobType) || 'Full Time'}
@@ -123,7 +123,7 @@ export function Candidates({ s }: { s: HomeSection }) {
             const exp = typeof c.experience === 'number' ? `${c.experience} yr${c.experience === 1 ? '' : 's'} experience` : '';
             return (
               <Link key={c.id} href="/candidates"
-                className={`hp-reveal group flex flex-col rounded-hp-card p-6 transition-all duration-300 hover:-translate-y-1 ${dark ? 'bg-white/5 ring-1 ring-white/10' : 'bg-white ring-1 ring-hp-text/[0.07] hover:shadow-xl'}`}>
+                className={`hp-reveal hp-spot hp-tilt group flex flex-col rounded-hp-card p-6 ${dark ? 'bg-white/5 ring-1 ring-white/10' : 'bg-white ring-1 ring-hp-text/[0.07] hover:shadow-xl'}`}>
                 <div className="flex items-center gap-4 mb-5">
                   <div className="relative w-14 h-14 rounded-full overflow-hidden ring-2 ring-hp-gold/40 shrink-0">
                     {c.photo

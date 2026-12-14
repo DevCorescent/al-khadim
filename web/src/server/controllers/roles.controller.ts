@@ -1,8 +1,9 @@
 // Ported from api/src/routes/roles.js
 import { prisma } from '@/lib/prisma';
 import { requireStaff } from '../auth';
-import { requirePermission } from '../permissions';
+import { invalidatePermissionCache, requirePermission } from '../permissions';
 import { body, handler, json } from '../http';
+import { normalizePermissions } from '@/lib/permissionMatrix';
 
 function invalidPermissions(p: any) {
   return p !== undefined && (p === null || typeof p !== 'object');
@@ -11,8 +12,19 @@ function invalidPermissions(p: any) {
 /* ── List all custom roles ── */
 export const list = handler(async (req) => {
   await requirePermission(req, 'users', 'view');
-  const roles = await prisma.customRole.findMany({ orderBy: { createdAt: 'desc' } });
-  return json(roles);
+  const [roles, counts, systemCounts] = await Promise.all([
+    prisma.customRole.findMany({ orderBy: { createdAt: 'desc' } }),
+    prisma.user.groupBy({ by: ['customRole'], where: { customRole: { not: null } }, _count: { _all: true } }),
+    prisma.user.groupBy({ by: ['role'], where: { customRole: null }, _count: { _all: true } }),
+  ]);
+  const byName = new Map(counts.map((c) => [c.customRole, c._count._all]));
+  const res = roles.map((r) => ({ ...r, userCount: byName.get(r.name) ?? 0 }));
+  // ?withSystem=1 also returns user counts per system role; other callers keep getting an array.
+  const url = new URL(req.url);
+  if (url.searchParams.get('withSystem') === '1') {
+    return json({ roles: res, system: Object.fromEntries(systemCounts.map((c) => [c.role, c._count._all])) });
+  }
+  return json(res);
 });
 
 /* ── Create custom role ── */
@@ -27,7 +39,7 @@ export const create = handler(async (req) => {
         name: name.trim(),
         description: description ? String(description) : null,
         color: color ? String(color) : '#6366f1',
-        permissions: permissions || {},
+        permissions: normalizePermissions(permissions || {}),
       },
     });
     return json(role, 201);
@@ -53,9 +65,15 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
   if (name !== undefined) data.name = name.trim();
   if (description !== undefined) data.description = description ? String(description) : null;
   if (color !== undefined && color !== null && color !== '') data.color = String(color);
-  if (permissions !== undefined) data.permissions = permissions;
+  if (permissions !== undefined) data.permissions = normalizePermissions(permissions);
   try {
-    const role = await prisma.customRole.update({ where: { id: params.id }, data });
+    const renamed = data.name !== undefined && data.name !== existing.name;
+    const [role] = await prisma.$transaction([
+      prisma.customRole.update({ where: { id: params.id }, data }),
+      // Users point at a custom role by name, so a rename carries them along.
+      ...(renamed ? [prisma.user.updateMany({ where: { customRole: existing.name }, data: { customRole: data.name } })] : []),
+    ]);
+    invalidatePermissionCache();
     return json(role);
   } catch (err: any) {
     if (err.code === 'P2002') return json({ error: 'Role name already exists' }, 409);
@@ -67,8 +85,15 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
 /* ── Delete custom role ── */
 export const remove = handler<{ id: string }>(async (req, { params }) => {
   await requireStaff(req, 'SUPER_ADMIN');
+  const role = await prisma.customRole.findUnique({ where: { id: params.id } });
+  if (!role) return json({ error: 'Role not found' }, 404);
+  const inUse = await prisma.user.count({ where: { customRole: role.name } });
+  if (inUse) {
+    return json({ error: `${inUse} user${inUse === 1 ? ' is' : 's are'} assigned to "${role.name}". Move them to another role first.` }, 409);
+  }
   try {
     await prisma.customRole.delete({ where: { id: params.id } });
+    invalidatePermissionCache();
     return json({ message: 'Role deleted' });
   } catch {
     return json({ error: 'Role not found' }, 404);

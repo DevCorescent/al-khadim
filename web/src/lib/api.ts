@@ -49,10 +49,19 @@ function refreshAccessToken(): Promise<string> {
     refreshing = (async () => {
       const refreshToken = localStorage.getItem('refreshToken');
       if (!refreshToken) throw new Error('No refresh token');
-      const { data } = await axios.post(`${API_URL}/api/auth/refresh`, { refreshToken });
-      localStorage.setItem('accessToken', data.accessToken);
-      localStorage.setItem('refreshToken', data.refreshToken);
-      return data.accessToken as string;
+      try {
+        const { data } = await axios.post(`${API_URL}/api/auth/refresh`, { refreshToken });
+        localStorage.setItem('accessToken', data.accessToken);
+        localStorage.setItem('refreshToken', data.refreshToken);
+        return data.accessToken as string;
+      } catch (err) {
+        // Another tab (tokens are shared via localStorage) may have rotated the refresh
+        // token while this request was in flight — use its fresh tokens instead of logging out.
+        const current = localStorage.getItem('refreshToken');
+        const access = localStorage.getItem('accessToken');
+        if (current && current !== refreshToken && access) return access;
+        throw err;
+      }
     })().finally(() => { refreshing = null; });
   }
   return refreshing;

@@ -2,7 +2,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { KeyRound, Loader2, Lock, Mail, RefreshCw, ShieldOff } from 'lucide-react';
+import { KeyRound, Lock, Mail, ShieldOff } from 'lucide-react';
+import { InlineLoader, Spinner } from '@/components/ui/Loaders';
 import api from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import CredentialFields, { draftToPayload, emptyCredentialDraft, type CredentialDraft } from './CredentialFields';
@@ -56,12 +57,12 @@ export default function InterviewCredentialsPanel({ interviewId, interviewAt, co
     onError,
   });
 
-  if (isLoading) return <div className="text-xs text-gray-400 flex items-center gap-2"><Loader2 size={13} className="animate-spin" /> Loading…</div>;
+  if (isLoading) return <InlineLoader label="Loading login details…" size={14} className={`py-4 text-xs ${compact ? 'justify-start' : 'bg-white border border-gray-200 rounded-2xl'}`} />;
   const c = data;
   const state = c ? STATE[c.state] : null;
 
   return (
-    <div className={compact ? '' : 'bg-white border border-gray-200 rounded-2xl p-4'}>
+    <div data-tour="interview-credentials-panel" className={compact ? '' : 'bg-white border border-gray-200 rounded-2xl p-4'}>
       <div className="flex flex-wrap items-center gap-2 mb-2">
         <KeyRound size={15} className="text-primary-500" />
         <p className="text-sm font-bold text-gray-900">Interview login for the candidate</p>
@@ -92,14 +93,14 @@ export default function InterviewCredentialsPanel({ interviewId, interviewAt, co
             <div className="flex gap-2">
               <button type="button" onClick={() => setEditing(false)} className="px-3 py-2 rounded-xl border border-gray-200 text-sm text-gray-600">Cancel</button>
               <button type="button" onClick={() => save.mutate()} disabled={save.isPending || !draft.username || !draft.password}
-                className="flex-1 btn-primary justify-center text-sm py-2 rounded-xl disabled:opacity-50">
-                {save.isPending ? 'Saving…' : c ? 'Replace login details' : 'Save login details'}
+                className="flex-1 btn-primary justify-center text-sm py-2 rounded-xl disabled:opacity-50 inline-flex items-center gap-2">
+                {save.isPending && <Spinner size={14} onDark />}{save.isPending ? 'Saving…' : c ? 'Replace login details' : 'Save login details'}
               </button>
             </div>
           </div>
         ) : (
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => setEditing(true)}
+            <button data-tour="interview-credentials-add" type="button" onClick={() => setEditing(true)}
               className="flex items-center gap-1.5 text-xs font-bold text-white bg-primary-400 hover:bg-primary-500 px-3 py-2 rounded-xl">
               <KeyRound size={13} /> {c ? 'Replace' : 'Add login details'}
             </button>
@@ -107,12 +108,12 @@ export default function InterviewCredentialsPanel({ interviewId, interviewAt, co
               <>
                 <button type="button" onClick={() => resend.mutate()} disabled={resend.isPending}
                   className="flex items-center gap-1.5 text-xs font-semibold text-gray-700 border border-gray-200 px-3 py-2 rounded-xl hover:bg-gray-50 disabled:opacity-50">
-                  {resend.isPending ? <RefreshCw size={13} className="animate-spin" /> : <Mail size={13} />} Email again
+                  {resend.isPending ? <Spinner size={13} /> : <Mail size={13} />} Email again
                 </button>
                 <button type="button" onClick={() => { if (confirm('Revoke these login details? They will disappear from the candidate dashboard immediately.')) revoke.mutate(); }}
                   disabled={revoke.isPending}
                   className="flex items-center gap-1.5 text-xs font-semibold text-red-600 border border-red-200 px-3 py-2 rounded-xl hover:bg-red-50 disabled:opacity-50">
-                  <ShieldOff size={13} /> Revoke
+                  {revoke.isPending ? <Spinner size={13} /> : <ShieldOff size={13} />} Revoke
                 </button>
               </>
             )}

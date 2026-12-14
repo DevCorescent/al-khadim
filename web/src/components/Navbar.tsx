@@ -6,7 +6,7 @@ import {
   ArrowRight, ChevronDown, Clock, Facebook, Instagram, Linkedin, Mail, Menu, MessageCircle, Phone, Search, Twitter, X, Youtube,
 } from 'lucide-react';
 import { useSiteConfig } from '@/lib/siteConfig';
-import { normalizeFooter, normalizeNavbar, safeHref } from '@/lib/homepage/config';
+import { displayPhone, normalizeFooter, normalizeNavbar, safeHref } from '@/lib/homepage/config';
 import { mediaUrl } from '@/lib/mediaUrl';
 import { Icon } from '@/components/homepage/icons';
 
@@ -177,11 +177,11 @@ export default function Navbar({ config, footerConfig, overDarkHero, flagStripe 
     if (!h || h.includes('#') || h.includes('?')) return false;
     return h === '/' ? pathname === '/' : pathname === h || pathname.startsWith(h + '/');
   };
-  const phone = nav.expertPhone || nav.topBarPhone;
+  const phone = displayPhone(nav.expertPhone) || displayPhone(nav.topBarPhone);
   const cta = nav.ctaLabel && safeHref(nav.ctaHref);
   const lang = nav.langLabel && safeHref(nav.langHref);
   const stripText = String(nav.headerTagline || nav.topBarText || '').replace(/\s*\n\s*/g, ' ');
-  const tel = (p: string) => `tel:${String(p).replace(/\s/g, '')}`;
+  const tel = (p: string) => `tel:${String(p).replace(/[^\d+]/g, '')}`;
 
   return (
     <header className={`fixed top-0 inset-x-0 z-50 transition-transform duration-300 ${strip && scrolled ? 'md:-translate-y-9' : ''}`}>
@@ -190,9 +190,7 @@ export default function Navbar({ config, footerConfig, overDarkHero, flagStripe 
         <div className={`hidden md:block relative z-20 h-9 text-white/70 text-[12px] backdrop-blur-xl backdrop-saturate-150 border-b border-white/[0.06] transition-colors duration-300 ${transparent ? 'bg-hp-ink/55' : 'bg-hp-ink/90'}`}>
           <div className="max-w-[1360px] mx-auto h-full px-5 sm:px-8 lg:px-10 flex items-center gap-6">
             <p className="truncate flex items-center gap-2">
-              <span aria-hidden className="inline-flex h-2.5 w-4 rounded-[2px] overflow-hidden shrink-0">
-                <span className="w-1 bg-[#C8102E]" /><span className="flex-1 flex flex-col"><span className="flex-1 bg-[#00732F]" /><span className="flex-1 bg-white" /><span className="flex-1 bg-black" /></span>
-              </span>
+              <span aria-hidden className="h-1.5 w-1.5 rotate-45 bg-hp-gold shrink-0" />
               {stripText}
             </p>
             <div className="ml-auto flex items-center gap-5 h-full shrink-0">
@@ -227,7 +225,7 @@ export default function Navbar({ config, footerConfig, overDarkHero, flagStripe 
       {/* Main bar */}
       <div className={`relative z-10 backdrop-blur-xl backdrop-saturate-150 transition-[background-color,box-shadow,border-color] duration-500 border-b ${transparent
         ? 'bg-gradient-to-b from-hp-ink/45 to-hp-ink/15 border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
-        : 'bg-white/75 border-hp-text/[0.06] shadow-[0_10px_30px_-18px_rgba(6,30,38,0.28)]'}`}>
+        : 'bg-white/75 border-hp-text/[0.06] shadow-[0_10px_30px_-18px_rgba(8,21,32,0.28)]'}`}>
         <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-10 h-16 lg:h-[72px] flex items-center gap-4">
           <Link href="/" className="shrink-0" aria-label={`${nav.logoText} home`}>
             <BrandMark nav={nav} onDark={onDark} />

@@ -71,3 +71,6 @@ build/Release/
 # Project runtime/generated files
 api/uploads/
 web/src/generated/prisma/
+
+# Local backups
+.homepage-backup-*.json

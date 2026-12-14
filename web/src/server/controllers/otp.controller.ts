@@ -5,7 +5,12 @@ import { rateLimit } from '../rateLimit';
 import { normalizeEmail, sendOtp, verifyOtp } from '../utils/otp';
 
 // One limiter shared by /send and /verify, as in Express (same instance → same per-IP budget).
-const limiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20 });
+const limiter = rateLimit({ name: 'otp', windowMs: 15 * 60 * 1000, max: 20 });
+/** Sending codes (sign-up verification and password-reset requests) costs an email: 8 per IP per 15 minutes. */
+const sendLimiter = rateLimit({
+  name: 'otp-send', windowMs: 15 * 60 * 1000, max: 8,
+  message: 'Too many code requests from your network. Please wait a few minutes before asking for another code.',
+});
 
 const REGISTRATION_PURPOSES = ['CANDIDATE_REGISTRATION', 'COMPANY_REGISTRATION'];
 const RESET_PURPOSES = ['CANDIDATE_PASSWORD_RESET', 'COMPANY_PASSWORD_RESET'];
@@ -47,6 +52,7 @@ async function assertAccountExists(email: string, purpose: string) {
 /* ── Send a verification code (public) ── */
 export const send = handler(async (req) => {
   limiter(req);
+  sendLimiter(req);
   try {
     const { email, purpose } = await body(req);
     if (!email || !purpose || !PURPOSES.includes(purpose)) {

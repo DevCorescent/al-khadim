@@ -17,27 +17,19 @@ export interface HomeTheme {
   flagStripe: boolean;
 }
 
-/** UAE flag green / red / black / white, with desert gold and sand as supporting tones. */
+/** Brand palette: Navy #102638, Gold #C3A16A, Ivory #F7F5F0 and White — presets only vary how they are balanced. */
 export const THEME_PRESETS: { id: string; label: string; description: string; theme: Partial<HomeTheme> }[] = [
   {
-    id: 'al-khadim', label: 'Al Khadim Teal', description: 'Logo teal with champagne gold',
-    theme: { primary: '#0F5468', primaryDark: '#0A3D4C', accent: '#2A8C9E', gold: '#C6A15B', ink: '#061E26', sand: '#F5F2EB', surface: '#FFFFFF', text: '#0B1F26', muted: '#5A6B70' },
+    id: 'al-khadim', label: 'Al Khadim Navy & Gold', description: 'Navy lead, gold highlights, ivory sections',
+    theme: { primary: '#102638', primaryDark: '#0B1B29', accent: '#2F4B66', gold: '#C3A16A', ink: '#081520', sand: '#F7F5F0', surface: '#FFFFFF', text: '#102638', muted: '#5B6878' },
   },
   {
-    id: 'uae-heritage', label: 'UAE Heritage', description: 'Flag green and red with desert gold',
-    theme: { primary: '#00732F', primaryDark: '#00521F', accent: '#C8102E', gold: '#B8935A', ink: '#08130D', sand: '#F7F2E8', surface: '#FFFFFF', text: '#0E1A14', muted: '#5C6660' },
+    id: 'midnight-gold', label: 'Midnight & Gold', description: 'Deeper navy with richer gold contrast',
+    theme: { primary: '#0B1B29', primaryDark: '#081520', accent: '#102638', gold: '#C3A16A', ink: '#050D15', sand: '#F7F5F0', surface: '#FFFFFF', text: '#0B1B29', muted: '#56636F' },
   },
   {
-    id: 'desert-gold', label: 'Desert Gold', description: 'Warm gold lead with green accents',
-    theme: { primary: '#9C7A44', primaryDark: '#7A5E31', accent: '#00732F', gold: '#C9A24D', ink: '#17130D', sand: '#FAF5EC', surface: '#FFFFFF', text: '#1D1810', muted: '#6B6255' },
-  },
-  {
-    id: 'emirates-night', label: 'Emirates Night', description: 'Deep black with gold and green',
-    theme: { primary: '#00843D', primaryDark: '#006130', accent: '#EF3340', gold: '#D4AF37', ink: '#050505', sand: '#F3F2EE', surface: '#FFFFFF', text: '#111111', muted: '#5F5F5F' },
-  },
-  {
-    id: 'falcon-red', label: 'Falcon Red', description: 'Flag red lead with green and gold',
-    theme: { primary: '#C8102E', primaryDark: '#9C0B22', accent: '#00732F', gold: '#B8935A', ink: '#120A0B', sand: '#F8F3EE', surface: '#FFFFFF', text: '#1A1213', muted: '#685C5D' },
+    id: 'ivory-bronze', label: 'Ivory & Bronze', description: 'Navy with a warmer bronze-gold accent',
+    theme: { primary: '#102638', primaryDark: '#0B1B29', accent: '#8A6D42', gold: '#C3A16A', ink: '#081520', sand: '#F7F5F0', surface: '#FFFFFF', text: '#102638', muted: '#5B6878' },
   },
 ];
 
@@ -154,7 +146,7 @@ export const DEFAULT_SEO: HomeSeo = {
 };
 
 export const DEFAULT_ORDER = [
-  'hero', 'serviceStrip', 'stats', 'industries', 'globalHiring', 'logos', 'about', 'services', 'process',
+  'hero', 'serviceStrip', 'stats', 'industries', 'globalHiring', 'logos', 'about', 'gallery', 'services', 'process',
   'features', 'emirates', 'jobs', 'candidates', 'testimonials', 'awards', 'leadership', 'cvUpload', 'faq', 'cta',
 ];
 
@@ -301,7 +293,7 @@ export const NAVBAR_DEFAULTS = {
     {
       label: 'Industries', href: '/#industries', children: [
         { label: 'Construction', href: '/careers?industry=Construction' },
-        { label: 'Oil & Gas',    href: '/careers?industry=Energy' },
+        { label: 'Oil & Gas',    href: '/careers?industry=Oil%20%26%20Gas' },
         { label: 'Hospitality',  href: '/careers?industry=Hospitality' },
         { label: 'Healthcare',   href: '/careers?industry=Healthcare' },
         { label: 'IT & Tech',    href: '/careers?industry=Technology' },
@@ -338,6 +330,7 @@ export const NAVBAR_DEFAULTS = {
   loginLinks: [
     { label: 'Candidate',     href: '/candidate/login', icon: 'Briefcase' },
     { label: 'Company',       href: '/company/login',   icon: 'Building2' },
+    { label: 'Employee',      href: '/employee/login',  icon: 'UserCheck' },
     { label: 'Staff / Admin', href: '/login',           icon: 'ShieldCheck' },
   ],
   transparentOnHero: true,
@@ -395,6 +388,15 @@ export const FOOTER_DEFAULTS = {
 
 const isObj = (v: any) => v && typeof v === 'object' && !Array.isArray(v);
 
+/** Log-in menus saved before the Employee portal existed get its option, placed before Staff / Admin. */
+function withEmployeeLogin(links: any[]): any[] {
+  if (links.some((l: any) => String(l?.href || '').startsWith('/employee'))) return links;
+  const legacy = ['/candidate/login', '/company/login', '/login'];
+  if (JSON.stringify(links.map((l: any) => l?.href)) !== JSON.stringify(legacy)) return links;
+  const employee = NAVBAR_DEFAULTS.loginLinks.find((l) => l.href === '/employee/login')!;
+  return [...links.slice(0, 2), employee, ...links.slice(2)];
+}
+
 export function normalizeNavbar(raw: any) {
   const v = isObj(raw) ? raw : {};
   const stored = Array.isArray(v.links) ? v.links : null;
@@ -406,7 +408,7 @@ export function normalizeNavbar(raw: any) {
     ...(legacy && (v.ctaLabel === 'Hire Talent' || !v.ctaLabel) ? { ctaLabel: NAVBAR_DEFAULTS.ctaLabel, ctaHref: NAVBAR_DEFAULTS.ctaHref } : {}),
     ...(legacy && (!v.logoArabic || v.logoArabic === 'الخادم') ? { logoArabic: NAVBAR_DEFAULTS.logoArabic } : {}),
     links: stored && !untouched ? stored : NAVBAR_DEFAULTS.links,
-    loginLinks: Array.isArray(v.loginLinks) ? v.loginLinks : NAVBAR_DEFAULTS.loginLinks };
+    loginLinks: Array.isArray(v.loginLinks) ? withEmployeeLogin(v.loginLinks) : NAVBAR_DEFAULTS.loginLinks };
 }
 
 export function normalizeFooter(raw: any) {
@@ -423,6 +425,17 @@ export function normalizeFooter(raw: any) {
 export const SECTION_LIBRARY = SECTION_DEFS;
 
 /* ─── Small rendering helpers shared by server and client ──────────────── */
+
+/**
+ * A phone number fit to show and link with tel:, or '' when none is configured.
+ * Placeholder values such as "+971 4 XXX XXXX" (the old seeded default) count as
+ * not configured, so the site never shows or dials a fake number.
+ */
+export function displayPhone(phone?: string | null): string {
+  const p = String(phone ?? '').trim();
+  if (!p || /x{2,}/i.test(p)) return '';
+  return /\d{4,}/.test(p.replace(/[\s().-]/g, '')) ? p : '';
+}
 
 /** Only same-site paths, anchors, http(s), mailto and tel links are rendered. */
 export function safeHref(href?: string | null): string {

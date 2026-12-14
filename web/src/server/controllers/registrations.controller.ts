@@ -5,11 +5,13 @@ import { prisma } from '@/lib/prisma';
 import { requirePermission } from '../permissions';
 import { HttpError, body, handler, json, query } from '../http';
 import { parseUpload } from '../upload';
+import { rateLimit } from '../rateLimit';
 import { generateCvId } from '../utils/cvId';
 import { sendMail } from '../utils/mailer';
 import { sendTemplatedMail } from '../utils/templateRenderer';
 import { escapeHtml, pickFields } from '../validate';
 import { deleteUpload } from '../storage';
+import { emitAutomation } from '../automation/events';
 
 const WEB_URL = process.env.WEB_URL || 'http://localhost:3000';
 
@@ -36,8 +38,15 @@ function stringify(data: Record<string, any>) {
   return out;
 }
 
+/** Public CV registration: 10 per IP per hour (shared with candidate sign-up). */
+const publicLimiter = rateLimit({
+  name: 'candidate-register', windowMs: 60 * 60 * 1000, max: 10,
+  message: 'Too many registration attempts from your network. Please try again in an hour.',
+});
+
 /* Public endpoint – parse CV and register */
 export const registerPublic = handler(async (req) => {
+  publicLimiter(req);
   const { body: fields, file } = await parseUpload(req, ['cv']);
   const data: any = stringify(pickFields(fields, PUBLIC_FIELDS));
   if (!data.firstName || !data.lastName || !data.email || !data.phone) {
@@ -48,6 +57,9 @@ export const registerPublic = handler(async (req) => {
   if (file) data.cvPath = file.path;
   try {
     const reg = await prisma.candidateRegistration.create({ data });
+    void emitAutomation('CANDIDATE_REGISTERED',
+      { type: 'CANDIDATE', id: reg.id, email: reg.email, name: `${reg.firstName} ${reg.lastName}`.trim() },
+      { firstName: reg.firstName, lastName: reg.lastName, phone: reg.phone, source: 'Website application' });
     return json({ message: 'Registration submitted successfully', id: reg.id }, 201);
   } catch (err: any) {
     if (err.code === 'P2002') return json({ error: 'An application with this email already exists.' }, 409);
