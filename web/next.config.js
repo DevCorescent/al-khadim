@@ -93,7 +93,7 @@ const nextConfig = {
     // Runs src/instrumentation.ts on server start (starts the email scheduler).
     instrumentationHook: true,
     // Server-only libraries that must be required at runtime rather than bundled.
-    serverComponentsExternalPackages: ['pdf-parse', 'mammoth', 'nodemailer', 'openai'],
+    serverComponentsExternalPackages: ['pdf-parse', 'mammoth', 'nodemailer', 'openai', 'imapflow', 'mailparser'],
   },
 };
 

@@ -239,7 +239,7 @@ export default function PublicAIWidget() {
   }, [input, streaming, session]);
 
   // Portals and staff pages only — a bare startsWith('/candidate') also hid it on the public /candidates pages.
-  const hidden = /^\/(admin|candidate|company|employee)(\/|$)/.test(pathname);
+  const hidden = /^\/(admin|mail|candidate|company|employee)(\/|$)/.test(pathname);
   if (hidden) return null;
 
   return (

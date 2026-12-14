@@ -12,5 +12,8 @@ export async function register() {
     // Audit log retention cleanup + periodic flush (src/server/audit/maintenance.ts).
     const { startAuditMaintenance } = await import('./server/audit/maintenance');
     startAuditMaintenance();
+    // Personal mailboxes: outbox (undo/schedule send) + IMAP sync (src/server/mail/worker.ts).
+    const { startMailWorker } = await import('./server/mail/worker');
+    startMailWorker();
   }
 }

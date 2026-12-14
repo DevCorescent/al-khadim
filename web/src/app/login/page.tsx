@@ -24,7 +24,9 @@ export default function LoginPage() {
     try {
       await login(email.trim(), password);
       toast.success('Welcome back!');
-      router.push('/admin');
+      // ?next= returns to the staff page that sent the user here (only /admin… or /mail…).
+      const next = new URLSearchParams(window.location.search).get('next') || '';
+      router.push(/^\/(admin|mail)(\/|\?|$)/.test(next) && !next.startsWith('//') ? next : '/admin');
     } catch (err: any) {
       const msg =
         err.response?.data?.error ||

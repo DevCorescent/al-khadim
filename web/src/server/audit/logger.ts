@@ -386,6 +386,7 @@ export function auditEvent(e: AuditEventInput): void {
 
 const JOB_LABEL: Record<string, string> = {
   'email-scheduler': 'Email scheduler', sweeps: 'Scheduled sweeps', automation: 'Email automation', 'audit-retention': 'Audit retention',
+  'mail-outbox': 'Mail outbox', 'mail-sync': 'Mail sync',
 };
 
 /**

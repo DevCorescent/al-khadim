@@ -8,7 +8,7 @@ import {
   Receipt, Landmark, PieChart, Bot, UserCog, ClipboardCheck, LayoutTemplate,
   Gauge, ListTodo, BookOpen, Repeat, LineChart, Hourglass, Workflow, MailX, Send,
   ShieldCheck, CalendarClock, Timer, ScrollText, Package,
-  Search, PanelLeftClose, PanelLeftOpen, History, ServerCog,
+  Search, PanelLeftClose, PanelLeftOpen, History, ServerCog, Inbox, Plug,
 } from 'lucide-react';
 
 export type NavChild = { label: string; href: string; icon: typeof Users };
@@ -16,6 +16,8 @@ export type NavItem = { label: string; icon: typeof Users; href?: string; childr
 
 export const navItems: NavItem[] = [
   { label: 'Dashboard', href: '/admin', icon: LayoutDashboard },
+  // Opens the standalone mail window (/mail) instead of navigating; see AdminSidebar.
+  { label: 'Mail', href: '/mail', icon: Inbox },
   {
     label: 'CRM', icon: Building2, children: [
       { label: 'Dashboard',  href: '/admin/crm/dashboard',  icon: Gauge },
@@ -98,6 +100,7 @@ export const navItems: NavItem[] = [
       { label: 'Categories', href: '/admin/settings/categories',   icon: ClipboardList },
       { label: 'Industries', href: '/admin/settings/industries',   icon: Globe },
       { label: 'Email',      href: '/admin/settings/email',        icon: Mail },
+      { label: 'Mail integrations', href: '/admin/settings/mail',  icon: Plug },
       { label: 'AI Assistant', href: '/admin/settings/ai',         icon: Bot },
       { label: 'Onboarding Docs', href: '/admin/settings/onboarding-documents', icon: ClipboardCheck },
     ],

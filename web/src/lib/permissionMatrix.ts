@@ -25,6 +25,8 @@ export const MODULES: Record<string, string[]> = {
   invoices:    ['view', 'create', 'edit', 'delete'],
   finance:     ['view', 'create', 'edit', 'delete', 'approve'],
   emails:      ['view', 'create', 'edit', 'delete', 'send'],
+  // Personal professional mailbox (/mail). Mailboxes are always private to their owner.
+  mailbox:     ['view', 'connect'],
   reports:     ['view', 'export'],
   site_editor: ['view', 'edit'],
   pages:       ['view', 'create', 'edit', 'delete', 'publish'],
@@ -49,6 +51,7 @@ export const ROLE_PRESETS: Record<string, Permissions> = {
   // CRM, ATS and reports.
   MANAGER: {
     dashboard: ['view'],
+    mailbox: ['view', 'connect'],
     candidates: ['view', 'create', 'edit', 'export', 'make_public'],
     jobs: ['view', 'create', 'edit'],
     clients: ['view', 'create', 'edit'],
@@ -64,6 +67,7 @@ export const ROLE_PRESETS: Record<string, Permissions> = {
   // Candidates, jobs, interviews.
   RECRUITER: {
     dashboard: ['view'],
+    mailbox: ['view', 'connect'],
     candidates: ['view', 'create', 'edit', 'export'],
     jobs: ['view', 'create', 'edit'],
     clients: ['view'],
@@ -74,6 +78,7 @@ export const ROLE_PRESETS: Record<string, Permissions> = {
   // Employees, attendance, leave, payroll.
   HR: {
     dashboard: ['view'],
+    mailbox: ['view', 'connect'],
     employees: ['view', 'create', 'edit'],
     attendance: ['view', 'create', 'edit'],
     leave: ['view', 'approve', 'reject'],
@@ -84,6 +89,7 @@ export const ROLE_PRESETS: Record<string, Permissions> = {
   // Payroll, invoices, finance, reports.
   ACCOUNTANT: {
     dashboard: ['view'],
+    mailbox: ['view', 'connect'],
     payroll: ['view', 'create', 'approve'],
     invoices: ['view', 'create', 'edit'],
     finance: ['view', 'create', 'edit', 'approve'],
@@ -94,6 +100,7 @@ export const ROLE_PRESETS: Record<string, Permissions> = {
   // Read-only.
   VIEWER: {
     dashboard: ['view'],
+    mailbox: ['view', 'connect'],
     candidates: ['view'],
     jobs: ['view'],
     clients: ['view'],
@@ -122,6 +129,7 @@ export const MODULE_INFO: Record<string, ModuleInfo> = {
   attendance:  { group: 'HR',           label: 'Attendance & time', description: 'Attendance, shifts and timesheets' },
   leave:       { group: 'HR',           label: 'Leave',             description: 'Leave requests, approvals and policies' },
   documents:   { group: 'HR',           label: 'Documents',         description: 'Document uploads and expiry tracking' },
+  mailbox:     { group: 'Overview',     label: 'Mailbox',           description: 'Connect and use your own professional mailboxes (private to you)' },
   emails:      { group: 'Marketing & Website', label: 'Emails',     description: 'Campaigns, templates and automations' },
   site_editor: { group: 'Marketing & Website', label: 'Website editor', description: 'Homepage and site appearance' },
   pages:       { group: 'Marketing & Website', label: 'Pages',      description: 'Service pages and the page builder' },
@@ -134,7 +142,7 @@ export const MODULE_GROUPS = ['Overview', 'Recruitment', 'CRM & Sales', 'Finance
 export const ACTION_LABELS: Record<string, string> = {
   view: 'View', create: 'Create', edit: 'Edit', delete: 'Delete', export: 'Export',
   approve: 'Approve', reject: 'Reject', upload: 'Upload', make_public: 'Make public',
-  send: 'Send', publish: 'Publish', manage: 'Manage',
+  send: 'Send', publish: 'Publish', manage: 'Manage', connect: 'Connect',
 };
 
 /** Actions that deserve a warning when granted. */

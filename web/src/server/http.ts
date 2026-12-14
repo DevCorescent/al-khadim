@@ -28,6 +28,8 @@ const MAX_AUDIT_BODY = 64 * 1024;
 function auditBody(req: NextRequest): Promise<string | null> {
   try {
     if (!MUTATING.has(req.method) || !req.body) return Promise.resolve(null);
+    // Mailbox requests carry message bodies and mailbox passwords: audited without the body.
+    if (req.nextUrl.pathname.startsWith('/api/mail/')) return Promise.resolve(null);
     const type = req.headers.get('content-type') || '';
     if (!/json|x-www-form-urlencoded/i.test(type)) return Promise.resolve(null);
     const len = Number(req.headers.get('content-length') || 0);

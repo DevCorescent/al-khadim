@@ -4,8 +4,10 @@ import { usePathname } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  ChevronDown, LogOut, X, Search, PanelLeftClose, PanelLeftOpen, Users,
+  ChevronDown, LogOut, X, Search, PanelLeftClose, PanelLeftOpen, Users, ExternalLink, Inbox,
 } from 'lucide-react';
+import { openMailWindow } from '@/lib/mail/openWindow';
+import { useMailCounts } from '@/lib/mail/api';
 import { navItems, type NavItem } from '@/lib/adminNav';
 import { useQuery } from '@tanstack/react-query';
 import api from '@/lib/api';
@@ -68,6 +70,34 @@ function NavBadge({ href, dot }: { href: string; dot?: boolean }) {
   return (
     <span className="ml-auto text-[10px] font-bold rounded-full px-1.5 min-w-[18px] text-center leading-[16px]"
       style={{ background: GOLD, color: NAVY }}>{data}</span>
+  );
+}
+
+/** Unread mail count (GET /mail/counts, shared with the header's mail menu). */
+function MailUnreadBadge({ dot }: { dot?: boolean }) {
+  const { data } = useMailCounts();
+  const n = data?.total?.unread || 0;
+  if (!n) return null;
+  if (dot) return <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full ring-2 ring-white" style={{ background: GOLD }} />;
+  return (
+    <span className="ml-auto text-[10px] font-bold rounded-full px-1.5 min-w-[18px] text-center leading-[16px]" style={{ background: GOLD, color: NAVY }}>
+      {n > 99 ? '99+' : n}
+    </span>
+  );
+}
+
+/** Sidebar "Mail" entry: opens the standalone mail window rather than navigating. */
+function MailNavItem({ onNavigate }: { onNavigate: () => void }) {
+  return (
+    <button type="button" onClick={() => { onNavigate(); openMailWindow(); }} title="Opens Mail in its own window"
+      className="group w-full flex items-center gap-3 h-10 px-2.5 rounded-xl text-[13px] font-semibold transition-colors text-gray-600 hover:bg-[#F7F5F0] hover:text-[#102638]">
+      <span className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors bg-gray-100/70 group-hover:bg-white">
+        <Inbox size={15} />
+      </span>
+      <span className="truncate">Mail</span>
+      <ExternalLink size={12} className="text-gray-300 group-hover:text-gray-400 shrink-0" />
+      <MailUnreadBadge />
+    </button>
   );
 }
 
@@ -267,6 +297,7 @@ function SidebarBody({ pathname, onClose, onCollapse }: { pathname: string; onCl
         <ul className="space-y-0.5">
           {shown.map(item => {
             if (!item.children) {
+              if (item.href === '/mail') return <li key="mail"><MailNavItem onNavigate={handleNavClick} /></li>;
               const active = item.href === activeHref;
               return (
                 <li key={item.href}>
@@ -437,6 +468,10 @@ function CollapsedRail({ pathname, onExpand }: { pathname: string; onExpand?: ()
                     {icon}
                     {item.children.some(ch => ch.href === '/admin/profile-changes') && <NavBadge href="/admin/profile-changes" dot />}
                   </button>
+                ) : item.href === '/mail' ? (
+                  <button type="button" {...triggerProps(key)} aria-label="Mail (opens in a new window)" onClick={() => openMailWindow()} className={cls}>
+                    {icon}<MailUnreadBadge dot />
+                  </button>
                 ) : (
                   <Link href={item.href!} {...triggerProps(key)} aria-label={item.label} className={cls} style={style}>{icon}</Link>
                 )}
@@ -498,6 +533,11 @@ function CollapsedRail({ pathname, onExpand }: { pathname: string; onExpand?: ()
                 })}
               </div>
             </div>
+          ) : flyItem?.href === '/mail' ? (
+            <button type="button" onClick={() => { setFly(null); openMailWindow(); }}
+              className="flex items-center gap-2 whitespace-nowrap px-3.5 py-2 text-[12.5px] font-semibold" style={{ color: NAVY }}>
+              Mail <MailUnreadBadge /> <ExternalLink size={12} className="text-gray-400" />
+            </button>
           ) : flyItem ? (
             <Link href={flyItem.href!} onClick={() => setFly(null)}
               className="block whitespace-nowrap px-3.5 py-2 text-[12.5px] font-semibold" style={{ color: NAVY }}>

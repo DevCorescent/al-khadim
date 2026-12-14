@@ -42,6 +42,37 @@ export const TEAM_TUTORIALS: Tutorial[] = [
 
 export const SETTINGS_TUTORIALS: Tutorial[] = [
   {
+    id: 'mail-connect',
+    title: 'Connect your mailbox and use Mail',
+    summary: 'Add your work email (Google, Microsoft 365, Zoho, Titan, GoDaddy or any IMAP) and read, reply and create tasks in the Mail window.',
+    category: 'Settings',
+    route: '/admin',
+    minutes: 3,
+    keywords: ['mail', 'mailbox', 'inbox', 'email account', 'imap', 'smtp', 'gmail', 'outlook', 'microsoft 365', 'zoho', 'titan', 'godaddy', 'connect email', 'app password', 'unified inbox'],
+    steps: [
+      step('Open Mail', 'Click the **Mail** icon in the top bar (or **Mail** in the sidebar). Mail opens in its own window; the badge shows unread mail.', { route: '/admin', target: T('mail-header'), action: 'click' }),
+      step('Connect an account', 'Enter your work email. The provider is detected for you: use **Sign in with Google/Microsoft** when offered, otherwise follow the numbered steps to create an app password.', { action: 'type', tip: 'Server settings are filled in automatically; you only need **Advanced server settings** for unusual hosts.' }),
+      step('Test and finish', '**Test connection** checks receiving (IMAP) and sending (SMTP) without sending anything. Then pick a name, colour and signature.', { action: 'review' }),
+      step('Work your inbox', 'All accounts appear in one inbox, each with its colour. Use the tabs (Primary, Updates…), search filters, and keyboard shortcuts — press **?** in Mail to see them.', { action: 'review', tip: 'Your mailbox is private: no one else, including admins, can read it.' }),
+    ],
+    related: ['mail-integrations'],
+  },
+  {
+    id: 'mail-integrations',
+    title: 'Set up Google and Microsoft sign-in for Mail',
+    summary: 'Enter OAuth client details so staff can connect Gmail / Google Workspace and Microsoft 365 mailboxes with one click (Super Admin).',
+    category: 'Settings',
+    route: '/admin/settings/mail',
+    minutes: 6,
+    keywords: ['mail integrations', 'oauth', 'google client id', 'microsoft client id', 'azure app registration', 'entra', 'redirect uri', 'tenant', 'sync interval', 'mail settings'],
+    steps: [
+      step('Google', 'Copy the **Redirect URI**, then follow the setup guide to create a Web OAuth client in Google Cloud. Paste the **Client ID** and **Client secret**.', { route: '/admin/settings/mail', target: T('mail-settings-google'), action: 'type' }),
+      step('Microsoft 365', 'Register an app in Microsoft Entra with the redirect URI, add the IMAP and SMTP permissions, then paste the **client ID**, **secret value** and **tenant**.', { route: '/admin/settings/mail', target: T('mail-settings-microsoft'), action: 'type', tip: 'Microsoft has turned off password sign-in for IMAP, so Microsoft mailboxes need this.' }),
+      step('Save', 'Click **Save settings**. The connect wizard now offers “Sign in with Google/Microsoft”.', { route: '/admin/settings/mail', target: T('mail-settings-save'), action: 'click' }),
+    ],
+    related: ['mail-connect'],
+  },
+  {
     id: 'system-audit-logs',
     title: 'Review the audit log',
     summary: 'See who changed what and when, filter by person, module or record, and export the trail (Super Admin).',

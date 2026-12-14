@@ -20,7 +20,7 @@ const SESSION_KEY = 'ak-sid';
 const IDLE_MS = 30 * 60_000;
 
 /** Paths that are never counted as page views (staff/portal areas, previews). */
-export const UNTRACKED_PATH = /^\/(admin|api|candidate|company|employee|page-preview|login|unsubscribe|og)(\/|$)/;
+export const UNTRACKED_PATH = /^\/(admin|mail|api|candidate|company|employee|page-preview|login|unsubscribe|og)(\/|$)/;
 
 export function sessionId(): string {
   if (typeof window === 'undefined') return '';

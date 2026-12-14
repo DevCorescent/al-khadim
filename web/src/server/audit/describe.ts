@@ -17,7 +17,7 @@ const MODULE_OF: Record<string, string> = {
   'document-requests': 'recruitment', 'recruitment-settings': 'recruitment',
   employees: 'hr', attendance: 'hr', leave: 'hr', 'leave-policies': 'hr', shifts: 'hr', timesheets: 'hr', outsourcing: 'hr',
   documents: 'hr', hr: 'hr',
-  emails: 'emails', email: 'emails',
+  emails: 'emails', email: 'emails', mail: 'mail',
   pages: 'website',
   users: 'team', roles: 'team',
   'site-config': 'settings', categories: 'settings', industries: 'settings', 'onboarding-documents': 'settings',
@@ -28,7 +28,7 @@ const MODULE_OF: Record<string, string> = {
 };
 
 export const AUDIT_MODULES = [
-  'auth', 'crm', 'finance', 'recruitment', 'hr', 'emails', 'website', 'team', 'settings', 'ai', 'reports',
+  'auth', 'crm', 'finance', 'recruitment', 'hr', 'emails', 'mail', 'website', 'team', 'settings', 'ai', 'reports',
   'candidate-portal', 'company-portal', 'employee-portal', 'system',
 ];
 

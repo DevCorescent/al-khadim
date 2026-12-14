@@ -23,6 +23,7 @@ import api from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { canViewPath } from '@/lib/permissions';
 import { navItems } from '@/lib/adminNav';
+import { openMailWindow } from '@/lib/mail/openWindow';
 import { QUICK_ACTIONS, canUseQuickAction } from '@/lib/quickActions';
 import { useAssistantBus } from '@/lib/assistantBus';
 import { searchTutorials } from '@/lib/tutorials';
@@ -223,7 +224,11 @@ export default function GlobalSearch() {
       case 'ai': remember(row.q); close(); openAssistant({ prompt: row.q }); return;
       case 'help': remember(term); close(); startTour(row.id); return;
       case 'record': remember(term); close(); router.push(row.hit.href); return;
-      default: if (term.trim()) remember(term); close(); router.push(row.href);
+      default:
+        if (term.trim()) remember(term); close();
+        // Mail lives in its own window.
+        if (row.href === '/mail') { openMailWindow(); return; }
+        router.push(row.href);
     }
   };
 
