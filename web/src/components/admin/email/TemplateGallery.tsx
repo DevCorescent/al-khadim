@@ -1,6 +1,7 @@
 'use client';
 import { useMemo, useState } from 'react';
 import { FilePlus2, Search, FileText, Megaphone } from 'lucide-react';
+import { Skeleton, Spinner } from '@/components/ui/Loaders';
 
 export interface TemplateSummary {
   id: string;
@@ -46,8 +47,8 @@ export default function TemplateGallery({ templates, isLoading, loadingTemplateI
   }, [templates, search, category]);
 
   return (
-    <div className="space-y-4">
-      <button type="button" onClick={onStartBlank}
+    <div data-tour="emails-compose-gallery" className="space-y-4">
+      <button type="button" onClick={onStartBlank} data-tour="emails-compose-blank"
         className="w-full flex items-center gap-3 bg-white rounded-2xl border-2 border-dashed border-gray-200 hover:border-primary-300 hover:bg-primary-50/40 transition-colors p-4 text-left">
         <div className="w-10 h-10 rounded-xl bg-gray-100 text-gray-500 flex items-center justify-center shrink-0">
           <FilePlus2 size={18} />
@@ -77,7 +78,15 @@ export default function TemplateGallery({ templates, isLoading, loadingTemplateI
       </div>
 
       {isLoading ? (
-        <div className="p-10 text-center text-gray-400 text-sm">Loading templates…</div>
+        <div role="status" aria-label="Loading templates" className="grid sm:grid-cols-2 xl:grid-cols-3 gap-3">
+          {Array.from({ length: 6 }, (_, i) => (
+            <div key={i} className="bg-white rounded-2xl border border-gray-200 p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2"><Skeleton className="h-4 w-20 rounded-full" /><Skeleton className="h-2.5 w-12" /></div>
+              <Skeleton className="h-3.5" style={{ width: `${55 + ((i * 17) % 35)}%` }} />
+              <Skeleton className="h-2.5 w-4/5" />
+            </div>
+          ))}
+        </div>
       ) : filtered.length === 0 ? (
         <div className="p-10 text-center text-gray-400 text-sm">No templates match — try a different search, or start blank above.</div>
       ) : (
@@ -85,8 +94,8 @@ export default function TemplateGallery({ templates, isLoading, loadingTemplateI
           {filtered.map(t => {
             const isPicking = loadingTemplateId === t.id;
             return (
-              <button key={t.id} type="button" disabled={isPicking} onClick={() => onSelectTemplate(t)}
-                className="text-left bg-white rounded-2xl border border-gray-200 hover:border-primary-300 hover:shadow-sm transition-all p-4 space-y-2 disabled:opacity-60">
+              <button key={t.id} type="button" disabled={!!loadingTemplateId} aria-busy={isPicking || undefined} onClick={() => onSelectTemplate(t)}
+                className={`text-left bg-white rounded-2xl border border-gray-200 hover:border-primary-300 hover:shadow-sm transition-all p-4 space-y-2 disabled:cursor-not-allowed ${isPicking ? 'opacity-60 border-primary-300' : ''}`}>
                 <div className="flex items-center justify-between gap-2">
                   <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full ${
                     t.category === 'CAMPAIGN' ? 'bg-violet-100 text-violet-700' : 'bg-blue-100 text-blue-700'
@@ -98,7 +107,7 @@ export default function TemplateGallery({ templates, isLoading, loadingTemplateI
                 </div>
                 <p className="text-sm font-bold text-gray-900 leading-snug">{t.name}</p>
                 <p className="text-xs text-gray-400 truncate">{t.subject}</p>
-                {isPicking && <p className="text-[11px] font-semibold text-primary-500">Loading…</p>}
+                {isPicking && <p className="text-[11px] font-semibold text-primary-500 flex items-center gap-1.5"><Spinner size={11} /> Opening template…</p>}
               </button>
             );
           })}

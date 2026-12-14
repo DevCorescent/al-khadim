@@ -2,10 +2,12 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { useCan } from '@/lib/auth';
 import DataTable from '@/components/admin/DataTable';
 import Modal from '@/components/admin/Modal';
 import toast from 'react-hot-toast';
 import { Pencil, Trash2 } from 'lucide-react';
+import { Spinner } from '@/components/ui/Loaders';
 
 const columns = [
   {
@@ -17,11 +19,12 @@ const columns = [
       </div>
     ),
   },
-  { key: 'description', label: 'Description', render: (v: string) => v || <span className="text-gray-300">—</span> },
+  { key: 'description', label: 'Description', hideBelow: 'lg', render: (v: string) => v || <span className="text-gray-300">—</span> },
 ];
 
 export default function CategoriesSettingsPage() {
   const qc = useQueryClient();
+  const canEdit = useCan()('settings', 'edit');
   const [modal, setModal] = useState(false);
   const [editing, setEditing] = useState<any>(null);
 
@@ -60,15 +63,16 @@ export default function CategoriesSettingsPage() {
 
   return (
     <>
+      <div data-tour="categories-table">
       <DataTable
         title={`Categories (${data?.length || 0})`}
         columns={columns}
         data={data || []}
         isLoading={isLoading}
-        onAdd={() => { setEditing(null); setModal(true); }}
+        onAdd={canEdit ? () => { setEditing(null); setModal(true); } : undefined}
         addLabel="Add Category"
         exportFilename="categories"
-        importConfig={{
+        importConfig={!canEdit ? undefined : {
           endpoint: '/categories',
           fields: [
             { key: 'name', label: 'Category Name', required: true },
@@ -77,16 +81,19 @@ export default function CategoriesSettingsPage() {
           ],
         }}
         onImportDone={() => { qc.invalidateQueries({ queryKey: ['categories-admin'] }); qc.invalidateQueries({ queryKey: ['categories'] }); }}
-        actions={(row) => (
+        actions={!canEdit ? undefined : (row) => (
           <div className="flex gap-1.5">
             <button onClick={() => { setEditing(row); setModal(true); }} className="p-1.5 hover:bg-blue-50 rounded text-blue-600"><Pencil size={14} /></button>
-            <button onClick={() => { if (confirm(`Delete category "${row.name}"?`)) del.mutate(row.id); }} className="p-1.5 hover:bg-red-50 rounded text-red-500"><Trash2 size={14} /></button>
+            <button onClick={() => { if (del.isPending) return; if (confirm(`Delete category "${row.name}"?`)) del.mutate(row.id); }} disabled={del.isPending} className="p-1.5 hover:bg-red-50 rounded text-red-500 disabled:opacity-50 disabled:cursor-not-allowed">
+              {del.isPending && del.variables === row.id ? <Spinner size={14} label="Deleting" /> : <Trash2 size={14} />}
+            </button>
           </div>
         )}
       />
+      </div>
 
-      <Modal isOpen={modal} onClose={() => { setModal(false); setEditing(null); }} title={editing ? 'Edit Category' : 'Add Category'}>
-        <form onSubmit={handleSubmit} className="space-y-4">
+      <Modal isOpen={modal} onClose={() => { setModal(false); setEditing(null); }} title={editing ? 'Edit Category' : 'Add Category'} busy={save.isPending}>
+        <form onSubmit={handleSubmit} data-tour="categories-form" className="space-y-4">
           <div>
             <label className="label">Name *</label>
             <input name="name" required defaultValue={editing?.name} className="input" placeholder="e.g. Engineering" />
@@ -101,7 +108,8 @@ export default function CategoriesSettingsPage() {
           </div>
           <div className="flex justify-end gap-3 pt-2">
             <button type="button" onClick={() => setModal(false)} className="px-4 py-2 border border-gray-200 rounded-lg text-sm">Cancel</button>
-            <button type="submit" disabled={save.isPending} className="btn-primary text-sm py-2">
+            <button type="submit" disabled={save.isPending} className="btn-primary text-sm py-2 inline-flex items-center gap-2">
+              {save.isPending && <Spinner size={13} onDark />}
               {save.isPending ? 'Saving...' : editing ? 'Update' : 'Add'}
             </button>
           </div>

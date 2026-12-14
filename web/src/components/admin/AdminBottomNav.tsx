@@ -13,6 +13,12 @@ const QUICK_ACTIONS = [
   { href: '/admin/crm',        icon: Building2,        label: 'Clients' },
 ];
 
+// "Clients" is /admin/crm itself and client detail pages — not the other CRM / finance pages nested under /admin/crm.
+const isActive = (href: string, pathname: string) =>
+  href === '/admin' ? pathname === '/admin'
+  : href === '/admin/crm' ? pathname === '/admin/crm' || pathname.startsWith('/admin/crm/clients/')
+  : pathname === href || pathname.startsWith(href + '/');
+
 interface AdminBottomNavProps { onMore?: () => void; }
 
 export default function AdminBottomNav({ onMore }: AdminBottomNavProps) {
@@ -24,7 +30,7 @@ export default function AdminBottomNav({ onMore }: AdminBottomNavProps) {
     <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-gray-200 flex"
       style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
       {actions.map(({ href, icon: Icon, label }) => {
-        const active = href === '/admin' ? pathname === '/admin' : pathname.startsWith(href);
+        const active = isActive(href, pathname);
         return (
           <Link key={href} href={href}
             className={clsx('flex-1 flex flex-col items-center gap-1 py-2.5 text-[10px] font-semibold transition-colors',

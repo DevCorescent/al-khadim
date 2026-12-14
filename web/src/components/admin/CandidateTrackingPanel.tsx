@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 import { useTrackingTemplates } from '@/lib/industryTracking';
 import IndustryTrackingTabs from '@/components/IndustryTrackingTabs';
 import DocumentRequestsPanel from '@/components/admin/DocumentRequestsPanel';
+import { Skeleton, SkeletonText, Spinner } from '@/components/ui/Loaders';
 import { Briefcase, Eye, EyeOff, Users2, User, Trash2, Download, Upload, FileSpreadsheet } from 'lucide-react';
 
 export default function CandidateTrackingPanel({ candidateId }: { candidateId: string }) {
@@ -89,7 +90,9 @@ export default function CandidateTrackingPanel({ candidateId }: { candidateId: s
     setDirty(true);
   }
 
+  const [downloading, setDownloading] = useState('');
   async function downloadBlob(url: string, filename: string) {
+    setDownloading(url);
     try {
       const res = await api.get(url, { responseType: 'blob' });
       const blobUrl = window.URL.createObjectURL(new Blob([res.data]));
@@ -99,10 +102,18 @@ export default function CandidateTrackingPanel({ candidateId }: { candidateId: s
       window.URL.revokeObjectURL(blobUrl);
     } catch {
       toast.error('Download failed');
+    } finally {
+      setDownloading('');
     }
   }
 
-  if (isLoading) return <div className="p-8 text-center text-gray-400 text-sm">Loading…</div>;
+  if (isLoading) return (
+    <div className="space-y-4" aria-busy>
+      <div className="flex flex-wrap gap-2">{Array.from({ length: 3 }, (_, i) => <Skeleton key={i} className="h-9 w-32 rounded-xl" />)}</div>
+      <Skeleton className="h-16 rounded-2xl" />
+      <div className="rounded-2xl border border-gray-200 bg-white p-5"><SkeletonText lines={6} /></div>
+    </div>
+  );
 
   const existingIndustries = (records || []).map((r: any) => r.industry.key);
   const availableToAdd = Object.entries(templates || {}).filter(([k]) => !existingIndustries.includes(k));
@@ -127,12 +138,14 @@ export default function CandidateTrackingPanel({ candidateId }: { candidateId: s
           <div className="relative group">
             <select
               onChange={(e) => { if (e.target.value) startMutation.mutate(e.target.value); e.target.value = ''; }}
-              className="text-xs font-bold px-3 py-2 rounded-xl bg-white border border-dashed border-gray-300 text-gray-500 cursor-pointer"
+              disabled={startMutation.isPending}
+              className="text-xs font-bold px-3 py-2 rounded-xl bg-white border border-dashed border-gray-300 text-gray-500 cursor-pointer disabled:opacity-60"
               defaultValue=""
             >
               <option value="" disabled>+ Start tracking…</option>
               {availableToAdd.map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
             </select>
+            {startMutation.isPending && <span className="ml-2 inline-flex items-center gap-1.5 text-xs text-gray-500"><Spinner size={12} /> Starting…</span>}
           </div>
         )}
       </div>
@@ -152,11 +165,12 @@ export default function CandidateTrackingPanel({ candidateId }: { candidateId: s
             <div className="flex items-center justify-between flex-wrap gap-3">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-gray-700">Visibility:</span>
-                <button onClick={() => visibilityMutation.mutate({ visibility: 'PRIVATE' })}
+                {visibilityMutation.isPending && <Spinner size={12} />}
+                <button disabled={visibilityMutation.isPending} onClick={() => visibilityMutation.mutate({ visibility: 'PRIVATE' })}
                   className={`text-xs font-bold px-3 py-1.5 rounded-lg transition-colors ${active.visibility === 'PRIVATE' ? 'bg-gray-800 text-white' : 'bg-gray-100 text-gray-500'}`}>
                   <EyeOff size={11} className="inline mr-1" /> Private
                 </button>
-                <button onClick={() => visibilityMutation.mutate({ visibility: 'PUBLIC' })}
+                <button disabled={visibilityMutation.isPending} onClick={() => visibilityMutation.mutate({ visibility: 'PUBLIC' })}
                   className={`text-xs font-bold px-3 py-1.5 rounded-lg transition-colors ${active.visibility === 'PUBLIC' ? 'bg-emerald-500 text-white' : 'bg-gray-100 text-gray-500'}`}>
                   <Eye size={11} className="inline mr-1" /> Public
                 </button>
@@ -164,19 +178,19 @@ export default function CandidateTrackingPanel({ candidateId }: { candidateId: s
               {active.visibility === 'PUBLIC' && (
                 <div className="flex items-center gap-3">
                   <label className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 cursor-pointer">
-                    <input type="checkbox" checked={active.visibleToCandidate}
+                    <input type="checkbox" disabled={visibilityMutation.isPending} checked={active.visibleToCandidate}
                       onChange={(e) => visibilityMutation.mutate({ visibleToCandidate: e.target.checked })} />
                     <User size={12} /> Candidate
                   </label>
                   <label className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 cursor-pointer">
-                    <input type="checkbox" checked={active.visibleToCompany}
+                    <input type="checkbox" disabled={visibilityMutation.isPending} checked={active.visibleToCompany}
                       onChange={(e) => visibilityMutation.mutate({ visibleToCompany: e.target.checked })} />
                     <Users2 size={12} /> Company
                   </label>
                 </div>
               )}
-              <button onClick={() => { if (confirm('Remove this industry tracking record?')) deleteMutation.mutate(); }}
-                className="text-red-400 hover:text-red-600 p-1.5"><Trash2 size={14} /></button>
+              <button disabled={deleteMutation.isPending} onClick={() => { if (confirm('Remove this industry tracking record?')) deleteMutation.mutate(); }}
+                className="text-red-400 hover:text-red-600 p-1.5 disabled:opacity-60">{deleteMutation.isPending ? <Spinner size={14} /> : <Trash2 size={14} />}</button>
             </div>
             {active.visibility === 'PRIVATE' && (
               <p className="text-xs text-gray-400 mt-2">Only Al Khadim staff can see this tracking record.</p>
@@ -191,26 +205,28 @@ export default function CandidateTrackingPanel({ candidateId }: { candidateId: s
             <div className="flex items-center gap-2">
               <button
                 onClick={() => downloadBlob(`/candidate-tracking/sample-csv?industry=${active.industry.key}`, `${active.industry.key}_tracking_template.csv`)}
-                className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 border border-gray-200 rounded-xl px-3 py-2 hover:bg-gray-50">
-                <FileSpreadsheet size={13} /> Sample CSV
+                disabled={downloading === `/candidate-tracking/sample-csv?industry=${active.industry.key}`}
+                className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 border border-gray-200 rounded-xl px-3 py-2 hover:bg-gray-50 disabled:opacity-50">
+                {downloading === `/candidate-tracking/sample-csv?industry=${active.industry.key}` ? <Spinner size={13} /> : <FileSpreadsheet size={13} />} Sample CSV
               </button>
               <button
                 onClick={() => downloadBlob(`/candidate-tracking/${active.id}/export-csv`, `${active.industry.key}_tracking_export.csv`)}
-                className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 border border-gray-200 rounded-xl px-3 py-2 hover:bg-gray-50">
-                <Download size={13} /> Export CSV
+                disabled={downloading === `/candidate-tracking/${active.id}/export-csv`}
+                className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 border border-gray-200 rounded-xl px-3 py-2 hover:bg-gray-50 disabled:opacity-50">
+                {downloading === `/candidate-tracking/${active.id}/export-csv` ? <Spinner size={13} /> : <Download size={13} />} Export CSV
               </button>
               <button
                 onClick={() => importInputRef.current?.click()}
                 disabled={importMutation.isPending}
                 className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 border border-gray-200 rounded-xl px-3 py-2 hover:bg-gray-50 disabled:opacity-50">
-                <Upload size={13} /> {importMutation.isPending ? 'Importing…' : 'Import CSV'}
+                {importMutation.isPending ? <Spinner size={13} /> : <Upload size={13} />} {importMutation.isPending ? 'Importing…' : 'Import CSV'}
               </button>
               <input ref={importInputRef} type="file" accept=".csv,text/csv" className="hidden"
                 onChange={(e) => { const f = e.target.files?.[0]; if (f) importMutation.mutate(f); e.target.value = ''; }} />
             </div>
             <button onClick={() => saveMutation.mutate()} disabled={!dirty || saveMutation.isPending}
-              className="btn-primary text-sm py-2 px-4 disabled:opacity-50">
-              {saveMutation.isPending ? 'Saving…' : dirty ? 'Save Changes' : 'Saved'}
+              className="btn-primary text-sm py-2 px-4 disabled:opacity-50 inline-flex items-center gap-2">
+              {saveMutation.isPending && <Spinner size={14} onDark />}{saveMutation.isPending ? 'Saving…' : dirty ? 'Save Changes' : 'Saved'}
             </button>
           </div>
 
@@ -224,8 +240,8 @@ export default function CandidateTrackingPanel({ candidateId }: { candidateId: s
 
           <div className="flex justify-end">
             <button onClick={() => saveMutation.mutate()} disabled={!dirty || saveMutation.isPending}
-              className="btn-primary text-sm py-2.5 px-5 disabled:opacity-50">
-              {saveMutation.isPending ? 'Saving…' : 'Save Changes'}
+              className="btn-primary text-sm py-2.5 px-5 disabled:opacity-50 inline-flex items-center gap-2">
+              {saveMutation.isPending && <Spinner size={14} onDark />}{saveMutation.isPending ? 'Saving…' : 'Save Changes'}
             </button>
           </div>
 

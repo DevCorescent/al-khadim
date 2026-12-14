@@ -7,6 +7,7 @@ import {
   FileText, Plus, Download, CheckCircle2, XCircle, Clock, Users2, Trash2,
 } from 'lucide-react';
 import { saveResponseAsFile } from '@/lib/fileDownload';
+import { Skeleton, Spinner } from '@/components/ui/Loaders';
 
 const STATUS_STYLE: Record<string, { label: string; color: string; icon: any }> = {
   REQUESTED: { label: 'Awaiting Upload', color: 'bg-amber-100 text-amber-700', icon: Clock },
@@ -22,6 +23,7 @@ export default function DocumentRequestsPanel({ candidateId, trackingId }: { can
   const [description, setDescription] = useState('');
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   const { data: requests, isLoading } = useQuery({
     queryKey: ['document-requests', candidateId],
@@ -65,10 +67,13 @@ export default function DocumentRequestsPanel({ candidateId, trackingId }: { can
   });
 
   function download(id: string, title: string) {
+    setDownloadingId(id);
     api.get(`/document-requests/${id}/download`, { responseType: 'blob' })
       .then((res) => saveResponseAsFile(res, title))
-      .catch(() => toast.error('Failed to download'));
+      .catch(() => toast.error('Failed to download'))
+      .finally(() => setDownloadingId(null));
   }
+  const verifying = (id: string, approved: boolean) => verifyMutation.isPending && verifyMutation.variables?.id === id && verifyMutation.variables?.approved === approved;
 
   return (
     <div className="bg-white rounded-2xl border border-gray-200 p-5">
@@ -85,14 +90,14 @@ export default function DocumentRequestsPanel({ candidateId, trackingId }: { can
           <textarea className="input text-sm w-full h-16 resize-none" placeholder="Instructions for the candidate (optional)" value={description} onChange={(e) => setDescription(e.target.value)} />
           <div className="flex gap-2">
             <button onClick={() => createMutation.mutate()} disabled={!title || createMutation.isPending}
-              className="btn-primary text-xs px-4 py-2 disabled:opacity-50">{createMutation.isPending ? 'Sending…' : 'Send Request'}</button>
+              className="btn-primary text-xs px-4 py-2 disabled:opacity-50 inline-flex items-center gap-1.5">{createMutation.isPending && <Spinner size={12} onDark />}{createMutation.isPending ? 'Sending…' : 'Send Request'}</button>
             <button onClick={() => setFormOpen(false)} className="text-xs text-gray-400 hover:text-gray-600 px-2">Cancel</button>
           </div>
         </div>
       )}
 
       {isLoading ? (
-        <p className="text-xs text-gray-400">Loading…</p>
+        <div className="space-y-2" aria-busy>{Array.from({ length: 2 }, (_, i) => <div key={i} className="rounded-xl border border-gray-100 p-3 space-y-2"><Skeleton className="h-3.5 w-1/2" /><Skeleton className="h-6 w-40 rounded-lg" /></div>)}</div>
       ) : (requests || []).length === 0 ? (
         <p className="text-xs text-gray-400">No documents requested yet</p>
       ) : (
@@ -114,14 +119,14 @@ export default function DocumentRequestsPanel({ candidateId, trackingId }: { can
                 </div>
                 <div className="flex items-center gap-2 mt-2.5 flex-wrap">
                   {['UPLOADED', 'VERIFIED', 'REJECTED'].includes(r.status) && (
-                    <button onClick={() => download(r.id, r.title)} className="flex items-center gap-1 text-xs font-semibold text-gray-600 border border-gray-200 rounded-lg px-2.5 py-1 hover:bg-gray-50">
-                      <Download size={11} /> Download
+                    <button disabled={downloadingId === r.id} onClick={() => download(r.id, r.title)} className="flex items-center gap-1 text-xs font-semibold text-gray-600 border border-gray-200 rounded-lg px-2.5 py-1 hover:bg-gray-50 disabled:opacity-60">
+                      {downloadingId === r.id ? <Spinner size={11} /> : <Download size={11} />} Download
                     </button>
                   )}
                   {r.status === 'UPLOADED' && (
                     <>
-                      <button onClick={() => verifyMutation.mutate({ id: r.id, approved: true })} className="flex items-center gap-1 text-xs font-semibold text-white bg-emerald-500 rounded-lg px-2.5 py-1 hover:bg-emerald-600">
-                        <CheckCircle2 size={11} /> Verify
+                      <button disabled={verifyMutation.isPending && verifyMutation.variables?.id === r.id} onClick={() => verifyMutation.mutate({ id: r.id, approved: true })} className="flex items-center gap-1 text-xs font-semibold text-white bg-emerald-500 rounded-lg px-2.5 py-1 hover:bg-emerald-600 disabled:opacity-60">
+                        {verifying(r.id, true) ? <Spinner size={11} onDark /> : <CheckCircle2 size={11} />} Verify
                       </button>
                       <button onClick={() => setRejectingId(rejectingId === r.id ? null : r.id)} className="flex items-center gap-1 text-xs font-semibold text-red-500 border border-red-200 rounded-lg px-2.5 py-1 hover:bg-red-50">
                         <XCircle size={11} /> Reject
@@ -130,19 +135,19 @@ export default function DocumentRequestsPanel({ candidateId, trackingId }: { can
                   )}
                   {r.status === 'VERIFIED' && (
                     <label className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 cursor-pointer ml-auto">
-                      <input type="checkbox" checked={r.visibleToCompany} onChange={(e) => visibilityMutation.mutate({ id: r.id, visibleToCompany: e.target.checked })} />
+                      <input type="checkbox" disabled={visibilityMutation.isPending && visibilityMutation.variables?.id === r.id} checked={r.visibleToCompany} onChange={(e) => visibilityMutation.mutate({ id: r.id, visibleToCompany: e.target.checked })} />
                       <Users2 size={12} /> Visible to Company
                     </label>
                   )}
-                  <button onClick={() => { if (confirm('Remove this document request?')) deleteMutation.mutate(r.id); }} className="text-gray-300 hover:text-red-500 p-1 ml-auto">
-                    <Trash2 size={12} />
+                  <button disabled={deleteMutation.isPending && deleteMutation.variables === r.id} onClick={() => { if (confirm('Remove this document request?')) deleteMutation.mutate(r.id); }} className="text-gray-300 hover:text-red-500 p-1 ml-auto">
+                    {deleteMutation.isPending && deleteMutation.variables === r.id ? <Spinner size={12} /> : <Trash2 size={12} />}
                   </button>
                 </div>
                 {rejectingId === r.id && (
                   <div className="flex gap-2 mt-2">
                     <input className="input text-xs flex-1" placeholder="Reason for rejection" value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} />
-                    <button onClick={() => verifyMutation.mutate({ id: r.id, approved: false, rejectionReason: rejectReason })}
-                      className="text-xs font-bold bg-red-500 text-white px-3 py-1.5 rounded-lg">Confirm Reject</button>
+                    <button disabled={verifyMutation.isPending && verifyMutation.variables?.id === r.id} onClick={() => verifyMutation.mutate({ id: r.id, approved: false, rejectionReason: rejectReason })}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold bg-red-500 text-white px-3 py-1.5 rounded-lg disabled:opacity-60">{verifying(r.id, false) && <Spinner size={11} onDark />}Confirm Reject</button>
                   </div>
                 )}
               </div>

@@ -89,7 +89,7 @@ export function ServiceStrip({ s }: { s: HomeSection }) {
         <div ref={trackRef} onScroll={onScroll} onTouchStart={() => setHeld(true)} onPointerDown={() => setHeld(true)}
           className="flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-smooth scrollbar-hide px-5 sm:px-8 scroll-px-5 sm:scroll-px-8 pb-3">
           {items.map((x: any, i: number) => tile(x, i,
-            'group snap-start shrink-0 w-[44%] sm:w-[30%] min-h-[188px] flex flex-col items-center text-center px-3 pt-5 pb-4 rounded-hp-card bg-white ring-1 ring-hp-gold/15 shadow-[0_12px_30px_-18px_rgba(6,30,38,0.35)] active:scale-[0.98] transition'))}
+            'group snap-start shrink-0 w-[44%] sm:w-[30%] min-h-[188px] flex flex-col items-center text-center px-3 pt-5 pb-4 rounded-hp-card bg-white ring-1 ring-hp-gold/15 shadow-[0_12px_30px_-18px_rgba(8,21,32,0.35)] active:scale-[0.98] transition'))}
           <span aria-hidden className="shrink-0 w-2" />
         </div>
         {items.length > 2 && (
@@ -103,7 +103,7 @@ export function ServiceStrip({ s }: { s: HomeSection }) {
 
       {/* Tablets and up: one card, one row on wide screens */}
       <Container className="hidden md:block">
-        <div className={`relative bg-white rounded-hp-card shadow-[0_20px_50px_-24px_rgba(6,30,38,0.35)] ring-1 ring-hp-gold/15 ${s.overlap ? '-mt-14' : ''}`}>
+        <div className={`relative bg-white rounded-hp-card shadow-[0_20px_50px_-24px_rgba(8,21,32,0.35)] ring-1 ring-hp-gold/15 ${s.overlap ? '-mt-14' : ''}`}>
           <div className={`grid ${md} ${xl} divide-x divide-hp-text/[0.06]`}>
             {items.map((x: any, i: number) => tile(x, i,
               'group flex flex-col items-center text-center px-2.5 py-5 hover:bg-hp-sand/50 transition-colors first:rounded-l-[inherit] last:rounded-r-[inherit]'))}

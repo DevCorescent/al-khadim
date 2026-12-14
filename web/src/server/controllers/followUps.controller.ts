@@ -1,81 +1,114 @@
-// Ported from api/src/routes/followUps.js
+// Ported from api/src/routes/followUps.js — follow-ups are the CRM tasks.
+// /api/follow-ups keeps its original shape (a plain array) for older screens;
+// /api/tasks (tasks.controller.ts) adds views and counts on top of the same logic.
 import { prisma } from '@/lib/prisma';
 import { requirePermission } from '../permissions';
 import { body, handler, HttpError, json, query } from '../http';
-import { pickFields, toDate } from '../validate';
+import { notifyAssigned, onTaskCompleted, TASK_INCLUDE, taskData } from '../crm/tasks';
+import { OPEN_TASK_STATUSES } from '../crm/constants';
 
-const TYPES = ['CALL', 'EMAIL', 'MEETING', 'WHATSAPP', 'OTHER'];
-/** Columns a caller may set; completedAt is derived from isCompleted. */
-const FIELDS = ['type', 'subject', 'notes', 'dueDate', 'isCompleted', 'clientId', 'candidateId', 'assignedTo'];
+const DAY = 86_400_000;
+const GULF_OFFSET = 4 * 3_600_000;
 
-/** Whitelists and normalises a create/update payload. */
-function followUpData(raw: any, partial: boolean) {
-  const data: any = pickFields(raw, FIELDS);
-  if ((!partial || 'subject' in data) && (!data.subject || !String(data.subject).trim())) {
-    throw new HttpError(400, 'subject is required');
+/** Start/end of "today" in Gulf time, as UTC instants. */
+export function todayBounds(now = new Date()) {
+  const local = new Date(now.getTime() + GULF_OFFSET);
+  local.setUTCHours(0, 0, 0, 0);
+  const start = new Date(local.getTime() - GULF_OFFSET);
+  return { start, end: new Date(start.getTime() + DAY) };
+}
+
+/** Filters shared by both list endpoints (everything except the view). */
+export function taskFilters(q: Record<string, any>, userId: string) {
+  const where: any = {};
+  const { isCompleted, assignedTo, clientId, candidateId, dealId, contactId, priority, type, status, search } = q;
+  if (isCompleted !== undefined && isCompleted !== '') where.isCompleted = isCompleted === 'true';
+  if (assignedTo === 'me') where.assignedTo = userId;
+  else if (assignedTo === 'none') where.assignedTo = null;
+  else if (assignedTo) where.assignedTo = assignedTo;
+  if (clientId) where.clientId = clientId;
+  if (candidateId) where.candidateId = candidateId;
+  if (dealId) where.dealId = dealId;
+  if (contactId) where.contactId = contactId;
+  if (priority) where.priority = priority;
+  if (type) where.type = type;
+  if (status) where.status = status;
+  if (search) {
+    where.OR = [
+      { subject: { contains: String(search), mode: 'insensitive' } },
+      { description: { contains: String(search), mode: 'insensitive' } },
+      { client: { companyName: { contains: String(search), mode: 'insensitive' } } },
+    ];
   }
-  if (!partial || 'dueDate' in data) {
-    const due = toDate(data.dueDate, 'dueDate');
-    if (!due) throw new HttpError(400, 'dueDate is required');
-    data.dueDate = due;
+  return where;
+}
+
+/** Extra where-clause for a task-centre view. */
+export function viewWhere(view: string | undefined, userId: string) {
+  const now = new Date();
+  const { start, end } = todayBounds(now);
+  const open = { status: { in: OPEN_TASK_STATUSES } };
+  switch (view) {
+    case 'mine':      return { ...open, assignedTo: userId };
+    case 'team':      return open;
+    case 'overdue':   return { ...open, dueDate: { lt: now } };
+    case 'today':     return { ...open, dueDate: { gte: start, lt: end } };
+    case 'upcoming':  return { ...open, dueDate: { gte: end } };
+    case 'completed': return { status: { in: ['DONE', 'CANCELLED'] } };
+    default:          return {};
   }
-  if (data.type === '') delete data.type;
-  if (data.type !== undefined && !TYPES.includes(data.type)) {
-    throw new HttpError(400, `type must be one of ${TYPES.join(', ')}`);
-  }
-  // Empty selects in the form mean "none".
-  for (const k of ['clientId', 'candidateId', 'assignedTo']) if (data[k] === '') data[k] = null;
-  if (data.notes === '') data.notes = null;
-  if (data.isCompleted !== undefined) {
-    data.isCompleted = data.isCompleted === true || data.isCompleted === 'true';
-    data.completedAt = data.isCompleted ? new Date() : null;
-  }
-  return data;
 }
 
 export const list = handler(async (req) => {
-  await requirePermission(req, 'clients', 'view');
-  const { isCompleted, assignedTo, clientId, candidateId } = query(req);
-  const where: any = {};
-  if (isCompleted !== undefined) where.isCompleted = isCompleted === 'true';
-  if (assignedTo) where.assignedTo = assignedTo;
-  if (clientId) where.clientId = clientId;
-  if (candidateId) where.candidateId = candidateId;
-
-  const followUps = await prisma.followUp.findMany({
-    where,
-    orderBy: { dueDate: 'asc' },
-    include: {
-      client: { select: { id: true, companyName: true } },
-      candidate: { select: { id: true, firstName: true, lastName: true } },
-      user: { select: { id: true, name: true } },
-    },
-  });
+  const user = await requirePermission(req, 'clients', 'view');
+  const q = query(req);
+  const where = { ...taskFilters(q, user.id), ...viewWhere(q.view, user.id) };
+  const followUps = await prisma.followUp.findMany({ where, orderBy: { dueDate: 'asc' }, include: TASK_INCLUDE });
   return json(followUps);
+});
+
+export const get = handler<{ id: string }>(async (req, { params }) => {
+  await requirePermission(req, 'clients', 'view');
+  const task = await prisma.followUp.findUnique({ where: { id: params.id }, include: TASK_INCLUDE });
+  if (!task) throw new HttpError(404, 'Task not found');
+  return json(task);
 });
 
 export const create = handler(async (req) => {
   const user = await requirePermission(req, 'clients', 'create');
-  const data = followUpData(await body(req), false);
+  const data = await taskData(await body(req), null);
+  if (!data.assignedTo) data.assignedTo = user.id;
+  data.createdById = user.id;
   try {
-    if (!data.assignedTo) data.assignedTo = user.id;
-    const followUp = await prisma.followUp.create({ data });
-    return json(followUp, 201);
+    const task = await prisma.followUp.create({ data, include: TASK_INCLUDE });
+    if (task.status === 'DONE') await onTaskCompleted(task, user.id);
+    void notifyAssigned(task.id, user.id);
+    return json(task, 201);
   } catch (err: any) {
     return json({ error: err.message }, 400);
   }
 });
 
+async function applyUpdate(id: string, raw: any, userId: string) {
+  const existing = await prisma.followUp.findUnique({ where: { id } });
+  if (!existing) throw new HttpError(404, 'Task not found');
+  const data = await taskData(raw, existing);
+  const task = await prisma.followUp.update({ where: { id }, data, include: TASK_INCLUDE });
+  if (task.status === 'DONE' && existing.status !== 'DONE') await onTaskCompleted(task, userId);
+  if (task.assignedTo && task.assignedTo !== existing.assignedTo) void notifyAssigned(task.id, userId);
+  return task;
+}
+
 export const update = handler<{ id: string }>(async (req, { params }) => {
-  await requirePermission(req, 'clients', 'edit');
-  const data = followUpData(await body(req), true);
-  try {
-    const followUp = await prisma.followUp.update({ where: { id: params.id }, data });
-    return json(followUp);
-  } catch (err: any) {
-    if (err?.code === 'P2025') return json({ error: 'Follow-up not found' }, 404);
-    return json({ error: err.message }, 400);
-  }
+  const user = await requirePermission(req, 'clients', 'edit');
+  return json(await applyUpdate(params.id, await body(req), user.id));
+});
+
+/* POST /:id/complete { outcome? } — mark done with an outcome. */
+export const complete = handler<{ id: string }>(async (req, { params }) => {
+  const user = await requirePermission(req, 'clients', 'edit');
+  const { outcome } = await body(req);
+  return json(await applyUpdate(params.id, { status: 'DONE', ...(outcome !== undefined && { outcome }) }, user.id));
 });
 
 export const remove = handler<{ id: string }>(async (req, { params }) => {

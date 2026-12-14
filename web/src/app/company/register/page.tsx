@@ -107,7 +107,7 @@ export default function CompanyRegisterPage() {
             <h1 className="text-2xl font-bold text-gray-900 mb-2">Create Your Business Profile</h1>
             <p className="text-gray-500 text-sm mb-8">Tell us about your company. Al Khadim will review and approve your account before you get full dashboard access.</p>
 
-            <div className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4">
+            <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-5 space-y-4">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="label">Company Name *</label>
@@ -213,7 +213,7 @@ export default function CompanyRegisterPage() {
             <h1 className="text-2xl font-bold text-gray-900 mb-2">Set Your Password</h1>
             <p className="text-gray-500 text-sm mb-8">You'll use this to log into your company dashboard.</p>
 
-            <div className="bg-white rounded-2xl border border-gray-200 p-6 space-y-4">
+            <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-6 space-y-4">
               <div>
                 <label className="label">Password</label>
                 <input type="password" className="input" value={form.password} onChange={(e) => setField('password', e.target.value)} placeholder="Minimum 8 characters" />

@@ -1,8 +1,11 @@
 import type { Metadata } from 'next';
-import { notFound } from 'next/navigation';
+import { notFound, permanentRedirect } from 'next/navigation';
 import { cache } from 'react';
 import { prisma } from '@/lib/prisma';
-import { mediaUrl } from '@/lib/mediaUrl';
+import JsonLd from '@/components/seo/JsonLd';
+import { pageMetadata } from '@/server/seo/metadata';
+import { getSeoSettings } from '@/server/seo/settings';
+import { breadcrumbLd } from '@/server/seo/jsonld';
 import { normalizeDoc } from '@/lib/pageBuilder/doc';
 import { getWebsiteContent } from '@/server/siteContent';
 import PublicPage from '@/components/pageBuilder/PublicPage';
@@ -19,23 +22,30 @@ const load = cache(async (slug: string) => {
 
 export async function generateMetadata({ params }: { params: { slug: string } }): Promise<Metadata> {
   const page = await load(params.slug);
-  if (!page) return {};
+  if (!page) return { title: 'Page not found' }; // the 404 response itself carries noindex
   const seo = page.doc.seo;
-  const title = seo.title || page.title;
-  const image = mediaUrl(seo.ogImage);
-  return {
-    title,
-    description: seo.description || undefined,
-    keywords: seo.keywords || undefined,
-    alternates: seo.canonical ? { canonical: seo.canonical } : undefined,
-    robots: seo.noindex ? { index: false, follow: false } : undefined,
-    openGraph: { title, description: seo.description || undefined, type: 'website', ...(image ? { images: [image] } : {}) },
-  };
+  return pageMetadata({
+    title: seo.title || page.title,
+    description: seo.description,
+    keywords: seo.keywords,
+    image: seo.ogImage,
+    path: `/${page.slug}`,
+    canonical: seo.canonical || undefined,
+    noindex: seo.noindex,
+  });
 }
 
 export default async function BuilderPage({ params }: { params: { slug: string } }) {
   const page = await load(params.slug);
   if (!page) notFound();
-  const site = await getWebsiteContent();
-  return <PublicPage doc={page.doc} site={site} slug={page.slug} />;
+  // Service pages and the services overview have their own addresses.
+  if (page.doc.settings.kind === 'service') permanentRedirect(`/services/${page.slug}`);
+  if (page.doc.settings.kind === 'servicesIndex') permanentRedirect('/services');
+  const [site, seo] = await Promise.all([getWebsiteContent(), getSeoSettings()]);
+  return (
+    <>
+      <JsonLd data={breadcrumbLd(seo, [{ name: page.title, path: `/${page.slug}` }])} />
+      <PublicPage doc={page.doc} site={site} slug={page.slug} />
+    </>
+  );
 }

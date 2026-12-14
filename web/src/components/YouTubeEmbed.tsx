@@ -1,6 +1,8 @@
 'use client';
+import { useEffect, useState } from 'react';
 import { getYouTubeEmbedUrl } from '@/lib/youtube';
-import { Video } from 'lucide-react';
+import { PlayCircle, Video } from 'lucide-react';
+import { Spinner } from '@/components/ui/Loaders';
 
 interface Props {
   url?: string | null;
@@ -10,6 +12,9 @@ interface Props {
 
 export default function YouTubeEmbed({ url, title = 'Intro video', className = '' }: Props) {
   const embedUrl = getYouTubeEmbedUrl(url);
+  // The YouTube player takes a moment to boot; show a placeholder until the iframe has loaded.
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => { setLoaded(false); }, [embedUrl]);
 
   if (!embedUrl) {
     return (
@@ -21,7 +26,13 @@ export default function YouTubeEmbed({ url, title = 'Intro video', className = '
   }
 
   return (
-    <div className={`aspect-video w-full rounded-xl overflow-hidden bg-black ${className}`}>
+    <div className={`relative aspect-video w-full rounded-xl overflow-hidden bg-black ${className}`}>
+      {!loaded && (
+        <div role="status" aria-label="Loading video" className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-gray-900 text-white/70">
+          <PlayCircle size={28} className="opacity-60" />
+          <Spinner size={18} onDark />
+        </div>
+      )}
       <iframe
         className="w-full h-full"
         src={embedUrl}
@@ -29,6 +40,7 @@ export default function YouTubeEmbed({ url, title = 'Intro video', className = '
         frameBorder="0"
         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
         allowFullScreen
+        onLoad={() => setLoaded(true)}
       />
     </div>
   );

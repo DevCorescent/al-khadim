@@ -57,17 +57,18 @@ export const stats = handler(async (req) => {
     (prisma.job.groupBy as any)({ by: ['status'], _count: { status: true } }),
     // All invoices this year for revenue calc
     canSeeRevenue ? prisma.invoice.findMany({
-      where: { docType: 'INVOICE', issueDate: { gte: yearStart, lt: nextYearStart } },
-      select: { totalAmount: true, status: true, issueDate: true },
-    }) : Promise.resolve([] as { totalAmount: number; status: string; issueDate: Date }[]),
+      where: { docType: 'INVOICE', status: { notIn: ['DRAFT', 'CANCELLED'] }, issueDate: { gte: yearStart, lt: nextYearStart } },
+      select: { totalAmount: true, amountPaid: true, amountCredited: true, status: true, issueDate: true },
+    }) : Promise.resolve([] as { totalAmount: number; amountPaid: number; amountCredited: number; status: string; issueDate: Date }[]),
     canSeeRevenue ? prisma.invoice.count({ where: { docType: 'INVOICE', status: 'DRAFT' } }) : Promise.resolve(0),
     canSeeRevenue ? prisma.invoice.count({ where: { docType: 'INVOICE', status: 'OVERDUE' } }) : Promise.resolve(0),
   ]);
 
   // Revenue aggregates
   const totalRevenue   = invoicesThisYear.reduce((s, i) => s + i.totalAmount, 0);
-  const paidRevenue    = invoicesThisYear.filter(i => i.status === 'PAID').reduce((s, i) => s + i.totalAmount, 0);
-  const pendingRevenue = invoicesThisYear.filter(i => ['SENT','OVERDUE'].includes(i.status)).reduce((s, i) => s + i.totalAmount, 0);
+  // Payment-aware: part payments count as paid, the remainder (after credit notes) as pending.
+  const paidRevenue    = invoicesThisYear.reduce((s, i) => s + (i.amountPaid || 0), 0);
+  const pendingRevenue = invoicesThisYear.reduce((s, i) => s + Math.max(0, i.totalAmount - (i.amountPaid || 0) - (i.amountCredited || 0)), 0);
 
   // Monthly revenue for chart (Jan–Dec)
   const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -76,7 +77,7 @@ export const stats = handler(async (req) => {
     return {
       month: m,
       invoiced: docs.reduce((s, i) => s + i.totalAmount, 0),
-      paid:     docs.filter(i => i.status === 'PAID').reduce((s, i) => s + i.totalAmount, 0),
+      paid:     docs.reduce((s, i) => s + (i.amountPaid || 0), 0),
     };
   });
 

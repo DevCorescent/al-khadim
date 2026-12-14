@@ -38,3 +38,8 @@ export function useSettings() {
     `${settings.currency} ${(amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   return { settings, isLoading, fmtCurrency };
 }
+
+/** Company currency code from Settings → General ("AED" until settings load or if unset). */
+export function useCurrency(): string {
+  return useSettings().settings.currency || DEFAULTS.currency;
+}

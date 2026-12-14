@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Modal from '@/components/admin/Modal';
+import { Spinner } from '@/components/ui/Loaders';
 import { useIndustries } from '@/lib/taxonomy';
 
 export const CLIENT_FORM_FIELDS = [
@@ -79,7 +80,7 @@ export default function ClientFormModal({ isOpen, onClose, editing, saving, onSu
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={editing ? 'Edit Client' : 'Add Client'}>
-      <form onSubmit={handleSubmit} className="space-y-3 max-h-[65vh] overflow-y-auto pr-1">
+      <form onSubmit={handleSubmit} className="space-y-3 max-h-[65vh] overflow-y-auto pr-1" data-tour="crm-client-form">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {CLIENT_FORM_FIELDS.map(f => (
             <div key={f.name} className={f.type === 'textarea' ? 'sm:col-span-2' : ''}>
@@ -144,8 +145,9 @@ export default function ClientFormModal({ isOpen, onClose, editing, saving, onSu
             className="flex-1 border border-gray-200 text-gray-600 font-semibold text-sm py-2.5 rounded-xl hover:bg-gray-50 transition-colors">
             Cancel
           </button>
-          <button type="submit" disabled={saving}
-            className="flex-1 bg-primary-400 hover:bg-primary-500 text-white font-bold text-sm py-2.5 rounded-xl transition-colors disabled:opacity-60">
+          <button type="submit" disabled={saving} data-tour="crm-client-form-save"
+            className="flex-1 inline-flex items-center justify-center gap-2 bg-primary-400 hover:bg-primary-500 text-white font-bold text-sm py-2.5 rounded-xl transition-colors disabled:opacity-60 disabled:cursor-not-allowed">
+            {saving && <Spinner size={14} onDark />}
             {saving ? 'Saving…' : editing ? 'Update' : 'Add Client'}
           </button>
         </div>

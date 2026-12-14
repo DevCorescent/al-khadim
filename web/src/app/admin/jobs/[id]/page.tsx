@@ -1,10 +1,11 @@
 'use client';
 import { useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import { useCan } from '@/lib/auth';
 import Modal from '@/components/admin/Modal';
+import { InlineLoader, PageSkeleton, Spinner } from '@/components/ui/Loaders';
 import ShareProfileModal from '@/components/admin/ShareProfileModal';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
@@ -36,7 +37,7 @@ const CANDIDATE_STATUS_COLORS: Record<string, string> = {
 
 const PIPELINE_STAGES = ['NEW','SCREENING','SHORTLISTED','INTERVIEW_SCHEDULED','INTERVIEWED','OFFERED','JOINED'];
 
-function KpiCard({ label, value, icon: Icon, color = '#6366f1', sub }: any) {
+function KpiCard({ label, value, icon: Icon, color = '#102638', sub }: any) {
   return (
     <div className="bg-white rounded-2xl border border-gray-100 p-4 shadow-sm">
       <div className="w-9 h-9 rounded-xl flex items-center justify-center mb-3" style={{ background: color + '18' }}>
@@ -99,11 +100,7 @@ export default function JobDetailPage() {
     onError: (e: any) => toast.error(e.response?.data?.error || 'Failed to update'),
   });
 
-  if (isLoading) return (
-    <div className="flex items-center justify-center h-64">
-      <div className="w-8 h-8 border-2 border-primary-200 border-t-primary-500 rounded-full animate-spin" />
-    </div>
-  );
+  if (isLoading) return <div className="w-full p-4 sm:p-6"><PageSkeleton variant="detail" /></div>;
 
   if (error || !job) return (
     <div className="p-8 text-center text-red-500">
@@ -127,26 +124,26 @@ export default function JobDetailPage() {
   return (
     <div className="min-h-full bg-gray-50">
       {/* Header bar */}
-      <div className="bg-white border-b border-gray-100 px-6 py-4">
+      <div className="bg-white border-b border-gray-100 px-4 sm:px-6 py-4">
         <div className="flex items-center gap-3 mb-4">
           <button onClick={() => router.back()}
             className="w-8 h-8 flex items-center justify-center rounded-xl border border-gray-200 hover:bg-gray-50 transition-colors">
             <ArrowLeft size={15} className="text-gray-500" />
           </button>
-          <div className="flex items-center gap-1.5 text-sm text-gray-400">
-            <Link href="/admin/jobs" className="hover:text-gray-600">Job Orders</Link>
+          <div className="flex items-center gap-1.5 text-sm text-gray-400 min-w-0">
+            <Link href="/admin/jobs" className="hover:text-gray-600 shrink-0">Job Orders</Link>
             <ChevronRight size={12} />
-            <span className="text-gray-700 font-semibold">{job.title}</span>
+            <span className="text-gray-700 font-semibold truncate">{job.title}</span>
           </div>
         </div>
 
         <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-          <div className="flex items-start gap-4">
+          <div className="flex items-start gap-4 min-w-0">
             <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-primary-50 to-primary-100 border border-primary-100 flex items-center justify-center shrink-0">
               <Briefcase size={22} className="text-primary-500" />
             </div>
-            <div>
-              <h1 className="text-xl font-bold text-gray-900">{job.title}</h1>
+            <div className="min-w-0">
+              <h1 className="text-xl font-bold text-gray-900 break-words">{job.title}</h1>
               <div className="flex items-center gap-2 mt-1 flex-wrap">
                 {/* Status badge / editor */}
                 {statusEdit ? (
@@ -155,13 +152,13 @@ export default function JobDetailPage() {
                       className="text-xs border border-gray-200 rounded-lg px-2 py-1 focus:outline-none">
                       {['OPEN','ON_HOLD','FILLED','CLOSED'].map(s => <option key={s} value={s}>{s}</option>)}
                     </select>
-                    <button onClick={() => updateStatus.mutate(newStatus || job.status)}
-                      className="text-xs font-bold text-emerald-600 hover:underline">Save</button>
+                    <button onClick={() => updateStatus.mutate(newStatus || job.status)} disabled={updateStatus.isPending}
+                      className="inline-flex items-center gap-1 text-xs font-bold text-emerald-600 hover:underline disabled:opacity-60">{updateStatus.isPending && <Spinner size={11} />}Save</button>
                     <button onClick={() => setStatusEdit(false)}
                       className="text-xs text-gray-400 hover:underline">Cancel</button>
                   </div>
                 ) : (
-                  <button onClick={() => { setNewStatus(job.status); setStatusEdit(true); }}
+                  <button data-tour="job-status" onClick={() => { setNewStatus(job.status); setStatusEdit(true); }}
                     className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${STATUS_COLORS[job.status] || 'bg-gray-100 text-gray-500'}`}>
                     {job.status}
                   </button>
@@ -190,22 +187,23 @@ export default function JobDetailPage() {
           </div>
 
           <button
+            data-tour="job-publish"
             onClick={() => togglePublish.mutate()}
             disabled={togglePublish.isPending}
             className={`shrink-0 flex items-center gap-2 text-sm font-bold px-4 py-2.5 rounded-xl transition-colors disabled:opacity-50 ${
               job.isPublished ? 'border border-amber-200 text-amber-600 hover:bg-amber-50' : 'bg-emerald-500 text-white hover:bg-emerald-600'
             }`}
           >
-            {job.isPublished ? <EyeOff size={15} /> : <Eye size={15} />}
+            {togglePublish.isPending ? <Spinner size={15} onDark={!job.isPublished} /> : job.isPublished ? <EyeOff size={15} /> : <Eye size={15} />}
             {togglePublish.isPending ? 'Updating…' : job.isPublished ? 'Unpublish' : 'Publish to Website'}
           </button>
         </div>
 
         {/* Tabs */}
-        <div className="flex gap-1 mt-5 border-b border-gray-100 -mb-4">
+        <div data-tour="job-tabs" className="grid grid-cols-4 sm:flex gap-1 mt-5 border-b border-gray-100 -mb-4">
           {TABS.map(t => (
             <button key={t} onClick={() => setTab(t)}
-              className={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors ${
+              className={`px-1.5 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap ${
                 tab === t ? 'border-primary-400 text-primary-600' : 'border-transparent text-gray-400 hover:text-gray-600'
               }`}>
               {t}
@@ -219,16 +217,16 @@ export default function JobDetailPage() {
         </div>
       </div>
 
-      <div className="p-6">
+      <div className="p-4 sm:p-6">
         {/* OVERVIEW */}
         {tab === 'Overview' && (
           <div className="space-y-6">
             {/* KPIs */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-              <KpiCard label="Applicants"   value={applications.length} icon={Users}        color="#6366f1" />
-              <KpiCard label="Positions"    value={`${job.filledCount}/${job.positionsCount}`} icon={Target} color="#10b981" sub="filled / total" />
-              <KpiCard label="Offered"      value={offered}             icon={Award}        color="#f59e0b" />
-              <KpiCard label="Joined"       value={joined}              icon={CheckCircle2} color="#3b82f6" />
+              <KpiCard label="Applicants"   value={applications.length} icon={Users}        color="#102638" />
+              <KpiCard label="Positions"    value={`${job.filledCount}/${job.positionsCount}`} icon={Target} color="#1F8A57" sub="filled / total" />
+              <KpiCard label="Offered"      value={offered}             icon={Award}        color="#C3A16A" />
+              <KpiCard label="Joined"       value={joined}              icon={CheckCircle2} color="#5F7891" />
             </div>
 
             {/* Fill progress */}
@@ -312,10 +310,10 @@ export default function JobDetailPage() {
 
         {/* APPLICANTS */}
         {tab === 'Applicants' && (
-          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+          <div data-tour="job-applicants" className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
             {can('candidates', 'edit') && (
               <div className="flex justify-end px-4 py-3 border-b border-gray-100">
-                <button onClick={() => setAddOpen(true)} className="btn-primary text-sm py-2 flex items-center gap-1.5">
+                <button data-tour="job-add-applicant" onClick={() => setAddOpen(true)} className="btn-primary text-sm py-2 flex items-center gap-1.5">
                   <UserPlus size={15} /> Add applicant
                 </button>
               </div>
@@ -329,51 +327,62 @@ export default function JobDetailPage() {
               <table className="w-full text-sm">
                 <thead className="bg-gray-50 border-b border-gray-100">
                   <tr>
-                    {['Candidate','Nationality','Applied','Status','Action'].map(h => (
-                      <th key={h} className="text-left px-4 py-3 text-[11px] font-bold text-gray-400 uppercase tracking-wide">{h}</th>
+                    {([['Candidate',''],['Nationality','hidden lg:table-cell'],['Applied','hidden md:table-cell'],['Status','hidden sm:table-cell'],['Action','']] as [string,string][]).map(([h, cls]) => (
+                      <th key={h} className={`text-left px-3 sm:px-4 py-3 text-[11px] font-bold text-gray-400 uppercase tracking-wide ${cls}`}>{h}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
                   {applications.map((app: any) => (
                     <tr key={app.id} className="border-b border-gray-50 hover:bg-gray-50 transition-colors">
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
+                      <td className="px-3 sm:px-4 py-3 max-w-0 w-full">
+                        <div className="flex items-center gap-2 min-w-0">
                           <div className="w-7 h-7 rounded-lg bg-gray-100 flex items-center justify-center shrink-0">
                             <User size={13} className="text-gray-400" />
                           </div>
-                          <div>
-                            <p className="font-semibold text-gray-800 text-sm">
+                          <div className="min-w-0">
+                            <p className="font-semibold text-gray-800 text-sm truncate">
                               {app.candidate?.firstName} {app.candidate?.lastName}
                             </p>
-                            <p className="text-[10px] text-gray-400">{app.candidate?.email}</p>
+                            <p className="text-[10px] text-gray-400 truncate" title={app.candidate?.email}>{app.candidate?.email}</p>
+                            <p className="lg:hidden text-[10px] text-gray-400 truncate">
+                              {app.candidate?.nationality || '—'}<span className="md:hidden"> · {new Date(app.appliedAt).toLocaleDateString('en-GB')}</span>
+                            </p>
+                            <span className={`sm:hidden inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full ${CANDIDATE_STATUS_COLORS[app.status] || 'bg-gray-100 text-gray-500'}`}>
+                              {app.status.replace(/_/g, ' ')}
+                            </span>
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-xs text-gray-500">{app.candidate?.nationality || '—'}</td>
-                      <td className="px-4 py-3 text-xs text-gray-400">
+                      <td className="hidden lg:table-cell px-3 sm:px-4 py-3 text-xs text-gray-500 whitespace-nowrap">{app.candidate?.nationality || '—'}</td>
+                      <td className="hidden md:table-cell px-3 sm:px-4 py-3 text-xs text-gray-400 whitespace-nowrap">
                         {new Date(app.appliedAt).toLocaleDateString('en-GB')}
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="hidden sm:table-cell px-3 sm:px-4 py-3 whitespace-nowrap">
                         <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${CANDIDATE_STATUS_COLORS[app.status] || 'bg-gray-100 text-gray-500'}`}>
                           {app.status.replace(/_/g, ' ')}
                         </span>
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-3 sm:px-4 py-3">
+                        <div className="flex items-center gap-1.5 whitespace-nowrap">
+                        {updateCandidateStatus.isPending && updateCandidateStatus.variables?.appId === app.id && <Spinner size={12} />}
                         <select defaultValue={app.status}
+                          disabled={updateCandidateStatus.isPending && updateCandidateStatus.variables?.appId === app.id}
                           onChange={e => updateCandidateStatus.mutate({ appId: app.id, status: e.target.value })}
-                          className="text-xs border border-gray-200 rounded-lg px-2 py-1 focus:outline-none focus:ring-1 focus:ring-primary-400">
+                          className="text-xs border border-gray-200 rounded-lg px-2 py-1 max-w-[9.5rem] focus:outline-none focus:ring-1 focus:ring-primary-400">
                           {['NEW','SCREENING','SHORTLISTED','INTERVIEW_SCHEDULED','INTERVIEWED','OFFERED','JOINED','REJECTED','ON_HOLD'].map(s => (
                             <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>
                           ))}
                         </select>
                         {/* POST /profile-shares requires candidates:edit */}
                         {app.candidate && can('candidates', 'edit') && (
-                          <button onClick={() => setShareCandidate(app.candidate)}
-                            className="ml-2 inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 hover:underline">
-                            <Share2 size={12} /> Share with Company
+                          <button data-tour="job-share-applicant" onClick={() => setShareCandidate(app.candidate)}
+                            title="Share with Company" aria-label="Share with Company"
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 hover:underline p-1 rounded-lg hover:bg-emerald-50">
+                            <Share2 size={12} /> <span className="hidden 2xl:inline">Share with Company</span>
                           </button>
                         )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -409,29 +418,35 @@ export default function JobDetailPage() {
               <table className="w-full text-sm">
                 <thead className="bg-gray-50 border-b border-gray-100">
                   <tr>
-                    {['Candidate','Type','Scheduled','Status','Notes'].map(h => (
-                      <th key={h} className="text-left px-4 py-3 text-[11px] font-bold text-gray-400 uppercase tracking-wide">{h}</th>
+                    {([['Candidate',''],['Type','hidden sm:table-cell'],['Scheduled',''],['Status',''],['Notes','hidden lg:table-cell']] as [string,string][]).map(([h, cls]) => (
+                      <th key={h} className={`text-left px-3 sm:px-4 py-3 text-[11px] font-bold text-gray-400 uppercase tracking-wide ${cls}`}>{h}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
                   {interviews.map((iv: any) => (
-                    <tr key={iv.id} className="border-b border-gray-50 hover:bg-gray-50">
-                      <td className="px-4 py-3 font-semibold text-gray-800">
-                        {iv.candidate?.firstName} {iv.candidate?.lastName}
+                    <tr key={iv.id} className="border-b border-gray-50 hover:bg-gray-50 align-top">
+                      <td className="px-3 sm:px-4 py-3 max-w-0 w-[45%] lg:w-auto lg:max-w-none">
+                        <div className="font-semibold text-gray-800 truncate lg:whitespace-normal">
+                          {iv.candidate?.firstName} {iv.candidate?.lastName}
+                        </div>
+                        {iv.type && <div className="sm:hidden text-xs text-gray-500 truncate">{iv.type}</div>}
+                        {iv.notes && <div className="lg:hidden text-xs text-gray-400 truncate" title={iv.notes}>{iv.notes}</div>}
                       </td>
-                      <td className="px-4 py-3 text-xs text-gray-500">{iv.type || '—'}</td>
-                      <td className="px-4 py-3 text-xs text-gray-400">
+                      <td className="hidden sm:table-cell px-3 sm:px-4 py-3 text-xs text-gray-500">{iv.type || '—'}</td>
+                      <td className="px-3 sm:px-4 py-3 text-xs text-gray-400 whitespace-nowrap">
                         {iv.scheduledAt ? new Date(iv.scheduledAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : '—'}
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-3 sm:px-4 py-3 whitespace-nowrap">
                         <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                           iv.status === 'PASSED' ? 'bg-emerald-100 text-emerald-700' :
                           iv.status === 'FAILED' ? 'bg-red-100 text-red-600' :
                           'bg-amber-100 text-amber-700'
                         }`}>{iv.status || 'PENDING'}</span>
                       </td>
-                      <td className="px-4 py-3 text-xs text-gray-400 max-w-xs truncate">{iv.notes || '—'}</td>
+                      <td className="hidden lg:table-cell px-3 sm:px-4 py-3 text-xs text-gray-400 max-w-0 w-[35%]">
+                        <div className="truncate" title={iv.notes || undefined}>{iv.notes || '—'}</div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -442,7 +457,7 @@ export default function JobDetailPage() {
 
         {/* PIPELINE */}
         {tab === 'Pipeline' && (
-          <div className="space-y-4">
+          <div data-tour="job-pipeline" className="space-y-4">
             <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
               {stageCounts.map(({ stage, count }) => (
                 <div key={stage} className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 text-center">
@@ -458,7 +473,7 @@ export default function JobDetailPage() {
               <div className="space-y-2">
                 {stageCounts.map(({ stage, count }, i) => {
                   const pct = applications.length ? Math.round((count / applications.length) * 100) : 0;
-                  const colors = ['#6366f1','#3b82f6','#0ea5e9','#f59e0b','#a855f7','#10b981','#10b981'];
+                  const colors = ['#9AACBE','#5F7891','#2F4B66','#102638','#8A6D42','#C3A16A','#C3A16A'];
                   return (
                     <div key={stage}>
                       <div className="flex items-center justify-between mb-1 text-xs">
@@ -492,9 +507,10 @@ function AddApplicantForm({ assignedIds, saving, onSubmit }: {
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState('');
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isPlaceholderData } = useQuery({
     queryKey: ['candidates', 'picker', search],
     queryFn: () => api.get('/candidates', { params: { limit: 20, search } }).then(r => r.data),
+    placeholderData: keepPreviousData,
   });
   const candidates: any[] = data?.data || [];
 
@@ -504,11 +520,12 @@ function AddApplicantForm({ assignedIds, saving, onSubmit }: {
         <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
         <input autoFocus value={search} onChange={e => setSearch(e.target.value)}
           placeholder="Search by name, email, phone or CV ID…" className="input pl-9" />
+        {isPlaceholderData && <Spinner size={14} className="absolute right-3 top-1/2 -translate-y-1/2" />}
       </div>
 
-      <div className="border border-gray-100 rounded-xl divide-y divide-gray-50 max-h-72 overflow-y-auto">
+      <div className={`border border-gray-100 rounded-xl divide-y divide-gray-50 max-h-72 overflow-y-auto transition-opacity ${isPlaceholderData ? 'opacity-60' : ''}`}>
         {isLoading ? (
-          <p className="text-center py-8 text-sm text-gray-400">Loading candidates…</p>
+          <InlineLoader label="Loading candidates…" />
         ) : candidates.length === 0 ? (
           <p className="text-center py-8 text-sm text-gray-400">No candidates found</p>
         ) : candidates.map(c => {
@@ -528,8 +545,8 @@ function AddApplicantForm({ assignedIds, saving, onSubmit }: {
         })}
       </div>
 
-      <button type="submit" disabled={!selected || saving} className="btn-primary w-full text-sm py-2 disabled:opacity-50">
-        {saving ? 'Adding…' : 'Add applicant'}
+      <button type="submit" disabled={!selected || saving} className="btn-primary w-full text-sm py-2 disabled:opacity-50 inline-flex items-center justify-center gap-2">
+        {saving && <Spinner size={14} onDark />}{saving ? 'Adding…' : 'Add applicant'}
       </button>
     </form>
   );

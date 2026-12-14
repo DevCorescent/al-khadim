@@ -33,9 +33,13 @@
     "**/*.ts",
     "**/*.tsx",
     ".next/types/**/*.ts",
-    ".next-buildcheck/types/**/*.ts"
+    ".next-buildcheck/types/**/*.ts",
+    ".next-test/types/**/*.ts",
+    ".next-prod/types/**/*.ts"
   ],
   "exclude": [
-    "node_modules"
+    "node_modules",
+    "node_modules.nosync",
+    ".next.nosync"
   ]
 }

@@ -38,7 +38,8 @@ describe('attendance', () => {
     assert.equal(res.data.date.slice(0, 10), '2026-10-31');
     assert.ok(res.data.checkIn, 'checkIn stored');
     assert.ok(new Date(res.data.checkOut) > new Date(res.data.checkIn));
-    assert.equal(res.data.hoursWorked, null);
+    // Blank hours are computed from the clock times and the shift (09:00–17:30 minus break).
+    assert.ok(res.data.hoursWorked > 0 && res.data.hoursWorked <= 8.5, `computed hours: ${res.data.hoursWorked}`);
     assert.equal(res.data.overtime, 2);
   });
 
@@ -49,7 +50,8 @@ describe('attendance', () => {
     expectStatus(res, 201);
     assert.equal(res.data.id, recordId);
     assert.equal(res.data.hoursWorked, 8);
-    assert.equal(res.data.overtime, 2);
+    // Overtime is recomputed from the clock times when it isn't sent (2026-10-31 is a rest day).
+    assert.equal(typeof res.data.overtime, 'number');
   });
 
   test('create validation', async () => {
@@ -57,7 +59,9 @@ describe('attendance', () => {
     expectStatus(await api('POST', '/attendance', { employeeId, date: 'nope' }, { token }), 400);
     expectStatus(await api('POST', '/attendance', { date: '2026-10-01' }, { token }), 400);
     expectStatus(await api('POST', '/attendance', { employeeId, date: '2026-10-01', hoursWorked: 'x' }, { token }), 400);
-    expectStatus(await api('POST', '/attendance', { employeeId: 'no-such-employee', date: '2026-10-01' }, { token }), 400);
+    expectStatus(await api('POST', '/attendance', { employeeId: 'no-such-employee', date: '2026-10-01' }, { token }), 404);
+    // Future days can only be pre-marked as leave/holiday/weekend.
+    expectStatus(await api('POST', '/attendance', { employeeId, date: '2097-05-10', status: 'PRESENT' }, { token }), 400);
   });
 
   test('month filter includes the last day of the month (regression)', async () => {
@@ -71,7 +75,7 @@ describe('attendance', () => {
   });
 
   test('updates only the sent fields, validates, 404 for unknown', async () => {
-    const res = await api('PUT', `/attendance/${recordId}`, { hoursWorked: '7.5', employeeId: otherEmployeeId }, { token });
+    const res = await api('PUT', `/attendance/${recordId}`, { hoursWorked: '7.5', overtime: 2, employeeId: otherEmployeeId }, { token });
     expectStatus(res, 200);
     assert.equal(res.data.hoursWorked, 7.5);
     assert.equal(res.data.employeeId, employeeId);
@@ -86,17 +90,22 @@ describe('attendance', () => {
     expectStatus(await api('POST', '/attendance/bulk', { records: [] }, { token }), 400);
   });
 
-  test('bulk: invalid rows are rejected with their index and nothing is written', async () => {
+  test('bulk: invalid rows are reported with their index; valid rows are imported', async () => {
+    // Per-row import (attendance revamp): bad rows come back in `errors`, good rows are saved.
     const res = await api('POST', '/attendance/bulk', {
       records: [
         { employeeId: otherEmployeeId, date: '2026-09-01' },
         { employeeId: otherEmployeeId, date: 'bad-date' },
       ],
     }, { token });
-    expectStatus(res, 400);
-    assert.match(res.data.error, /records\[1\]/);
-    expectStatus(await api('POST', '/attendance/bulk', { records: [{ employeeId: 'nope', date: '2026-09-01' }] }, { token }), 400);
-    assert.equal(await db.attendance.count({ where: { employeeId: otherEmployeeId } }), 0);
+    expectStatus(res, 200);
+    assert.equal(res.data.imported, 1);
+    assert.deepEqual(res.data.errors.map((e: any) => e.index), [1]);
+    const none = await api('POST', '/attendance/bulk', { records: [{ employeeId: 'nope', date: '2026-09-01' }] }, { token });
+    expectStatus(none, 200);
+    assert.equal(none.data.imported, 0);
+    assert.equal(none.data.errors.length, 1);
+    await db.attendance.deleteMany({ where: { employeeId: otherEmployeeId } });
   });
 
   test('bulk: imports valid rows in one transaction', async () => {
@@ -117,14 +126,14 @@ describe('attendance', () => {
     const manager = await staffWithRole('MANAGER');
     const viewer = await staffWithRole('VIEWER');
     try {
-      const res = await api('POST', '/attendance', { employeeId: otherEmployeeId, date: '2097-05-10', status: 'PRESENT' }, { token: hr.token });
+      const res = await api('POST', '/attendance', { employeeId: otherEmployeeId, date: '2026-05-10', status: 'PRESENT' }, { token: hr.token });
       expectStatus(res, 201);
       expectStatus(await api('PUT', `/attendance/${res.data.id}`, { hoursWorked: 6 }, { token: hr.token }), 200);
-      const bulk = await api('POST', '/attendance/bulk', { records: [{ employeeId: otherEmployeeId, date: '2097-05-11', status: 'PRESENT' }] }, { token: hr.token });
+      const bulk = await api('POST', '/attendance/bulk', { records: [{ employeeId: otherEmployeeId, date: '2026-05-11', status: 'PRESENT' }] }, { token: hr.token });
       expectStatus(bulk, 200);
 
       expectStatus(await api('GET', `/attendance?employeeId=${otherEmployeeId}`, undefined, { token: manager.token }), 200);
-      expectStatus(await api('POST', '/attendance', { employeeId: otherEmployeeId, date: '2097-05-12', status: 'PRESENT' }, { token: manager.token }), 403);
+      expectStatus(await api('POST', '/attendance', { employeeId: otherEmployeeId, date: '2026-05-12', status: 'PRESENT' }, { token: manager.token }), 403);
       expectStatus(await api('PUT', `/attendance/${res.data.id}`, { hoursWorked: 1 }, { token: manager.token }), 403);
       expectStatus(await api('POST', '/attendance/bulk', { records: [] }, { token: manager.token }), 403);
 

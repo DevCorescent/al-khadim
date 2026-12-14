@@ -74,7 +74,7 @@ export const DEFAULT_DESIGN: InvoiceDesignOptions = {
   signatoryLabel: 'Authorized Signatory',
   showReceivedBy: true,
   receivedByLabel: 'Received By',
-  bandColor: '#5FA8C6',
+  bandColor: '#C3A16A',
   showBoxContacts: true,
   numberFormat: '',
   numberStart: 1,

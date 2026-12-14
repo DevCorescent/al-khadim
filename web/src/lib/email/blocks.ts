@@ -43,7 +43,7 @@ export const BLOCK_STYLE_FIELDS: Field[] = [
   { key: 'paddingBottom', type: 'number', label: 'Space below (px)', min: 0, max: 64 },
   { key: 'hideOnMobile', type: 'toggle', label: 'Hide on mobile' },
 ];
-export const BLOCK_STYLE_DEFAULTS = { background: 'none', bgColor: '#F5F2EB', paddingTop: 8, paddingBottom: 8, hideOnMobile: false };
+export const BLOCK_STYLE_DEFAULTS = { background: 'none', bgColor: '#F7F5F0', paddingTop: 8, paddingBottom: 8, hideOnMobile: false };
 
 const TEXT_HINT = 'Blank line = new paragraph. **bold**, *italic*, [link text](https://…), lines starting with “- ” become a list. Merge tags like {{firstName}} are filled in when sent.';
 

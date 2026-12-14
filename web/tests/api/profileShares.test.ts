@@ -299,6 +299,20 @@ describe('profile-shares', () => {
     assert.equal(noJob.data.status, 'SHORTLISTED');
   });
 
+  // Request the interview before shortlisting: with recruitment setting lockShortlisted (default on)
+  // a SHORTLISTED share cannot be moved back to interview (409).
+  test('respond: request interview', async () => {
+    const res = await api('POST', `/profile-shares/mine/${shareId}/respond`, {
+      action: 'REQUEST_INTERVIEW', preferredAt: '2026-12-01T10:00:00Z', interviewerEmails: 'Boss@Example.test, hr@example.test', reason: 'Asap',
+    }, { token: portal.token });
+    expectStatus(res, 200);
+    assert.equal(res.data.status, 'INTERVIEW_REQUESTED');
+    const share = await api('GET', `/profile-shares/${shareId}`, undefined, { token });
+    const ev = share.data.events.find((e: any) => e.eventType === 'INTERVIEW_REQUESTED');
+    assert.deepEqual(ev.metadata.interviewerEmails, ['boss@example.test', 'hr@example.test']);
+    assert.equal(share.data.respondedByClientUser.id, portal.id);
+  });
+
   test('respond shortlists, updates the application and escapes the staff email (regression)', async () => {
     const reason = `Strong fit <b>${TAG}</b>`;
     const res = await api('POST', `/profile-shares/mine/${shareId}/respond`, { action: 'SHORTLIST', reason }, { token: portal.token });
@@ -313,18 +327,6 @@ describe('profile-shares', () => {
     assert.ok(mail, 'staff notification was sent');
     assert.ok(!mail.html.includes(`<b>${TAG}</b>`));
     assert.ok(mail.html.includes(`&lt;b&gt;${TAG}&lt;/b&gt;`));
-  });
-
-  test('respond: request interview', async () => {
-    const res = await api('POST', `/profile-shares/mine/${shareId}/respond`, {
-      action: 'REQUEST_INTERVIEW', preferredAt: '2026-12-01T10:00:00Z', interviewerEmails: 'Boss@Example.test, hr@example.test', reason: 'Asap',
-    }, { token: portal.token });
-    expectStatus(res, 200);
-    assert.equal(res.data.status, 'INTERVIEW_REQUESTED');
-    const share = await api('GET', `/profile-shares/${shareId}`, undefined, { token });
-    const ev = share.data.events.find((e: any) => e.eventType === 'INTERVIEW_REQUESTED');
-    assert.deepEqual(ev.metadata.interviewerEmails, ['boss@example.test', 'hr@example.test']);
-    assert.equal(share.data.respondedByClientUser.id, portal.id);
   });
 
   /* ── schedule interview ── */

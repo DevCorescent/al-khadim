@@ -33,7 +33,7 @@ export function hasPermission(
 }
 
 /** Pages only a SUPER_ADMIN can use (backend uses requireStaff(req, 'SUPER_ADMIN')). */
-const SUPER_ADMIN_ROUTES = ['/admin/settings/ai', '/admin/profile-changes', '/admin/settings/onboarding-documents'];
+const SUPER_ADMIN_ROUTES = ['/admin/settings/ai', '/admin/profile-changes', '/admin/settings/onboarding-documents', '/admin/audit-logs', '/admin/system'];
 
 /**
  * Module whose `view` permission gates an admin route. Longest prefix wins.
@@ -56,8 +56,15 @@ const ROUTE_MODULES: [prefix: string, module: string][] = [
   ['/admin/attendance',        'attendance'],
   ['/admin/leave',             'leave'],
   ['/admin/documents',         'documents'],
+  ['/admin/hr',                'employees'],
+  ['/admin/hr/compliance',     'employees'],
+  ['/admin/hr/assets',         'employees'],
+  ['/admin/hr/shifts',         'attendance'],
+  ['/admin/hr/leave-policies', 'leave'],
+  ['/admin/timesheets',        'attendance'],
   ['/admin/emails',            'emails'],
   ['/admin/reports',           'reports'],
+  ['/admin/analytics',         'reports'],
   ['/admin/site-editor',       'site_editor'],
   ['/admin/pages',             'pages'],
   ['/admin/users',             'users'],
@@ -87,6 +94,6 @@ export function canViewPath(user: PermissionSubject | null | undefined, pathname
   if (!user) return false;
   if (user.role === 'SUPER_ADMIN') return true;
   if (SUPER_ADMIN_ROUTES.some((p) => matches(pathname, p))) return false;
-  const module = moduleForPath(pathname);
-  return module === null || hasPermission(user, module, 'view');
+  const mod = moduleForPath(pathname);
+  return mod === null || hasPermission(user, mod, 'view');
 }

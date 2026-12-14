@@ -10,6 +10,7 @@ import {
   Loader2, MoreHorizontal, Palette, PanelBottom, PanelTop, Plus, RotateCcw, Save, Search, Smartphone, Tablet, Trash2, X,
 } from 'lucide-react';
 import api from '@/lib/api';
+import { useCan } from '@/lib/auth';
 import {
   DEFAULT_SEO, DEFAULT_THEME, FONT_FAMILIES, THEME_PRESETS, newSection,
   normalizeFooter, normalizeHomepage, normalizeNavbar, type HomeSection, type HomepageConfig,
@@ -19,6 +20,7 @@ import { Icon } from '@/components/homepage/icons';
 import { ColorInput, FieldInput, FieldList, SiteLinksDatalist } from './fields';
 import { FOOTER_FIELDS, NAVBAR_FIELDS, SEO_FIELDS } from './layoutFields';
 import Preview, { type Device } from './Preview';
+import BuilderSkeleton from './BuilderSkeleton';
 
 type Draft = { homepage: HomepageConfig; navbar: any; footer: any };
 type Panel = { kind: 'theme' } | { kind: 'seo' } | { kind: 'navbar' } | { kind: 'footer' } | { kind: 'section'; id: string };
@@ -126,7 +128,7 @@ function PanelHeader({ icon, title, subtitle, actions }: { icon: string; title: 
 
 function ThemePanel({ theme, onChange }: { theme: any; onChange: (t: any) => void }) {
   const set = (k: string, v: any) => onChange({ ...theme, [k]: v, ...(k !== 'preset' && ['primary', 'primaryDark', 'accent', 'gold', 'ink', 'sand', 'surface', 'text', 'muted'].includes(k) ? { preset: 'custom' } : {}) });
-  const flag = ['#00732F', '#C8102E', '#000000', '#FFFFFF', '#B8935A'];
+  const flag = ['#102638', '#C3A16A', '#F7F5F0', '#FFFFFF', '#081520', '#8A6D42'];
   const colors: [string, string, string][] = [
     ['primary', 'Primary', 'Buttons, links, highlights on light backgrounds'],
     ['primaryDark', 'Primary — dark', 'Hover states and gradients'],
@@ -190,7 +192,7 @@ function ThemePanel({ theme, onChange }: { theme: any; onChange: (t: any) => voi
             { value: 'sharp', label: 'Sharp' }, { value: 'soft', label: 'Soft' }, { value: 'rounded', label: 'Rounded' }, { value: 'pill', label: 'Pill' },
           ] }} value={theme.radius} onChange={v => set('radius', v)} />
           <FieldInput field={{ key: 'animations', type: 'toggle', label: 'Scroll animations', hint: 'Sections fade in as visitors scroll' }} value={theme.animations} onChange={v => set('animations', v)} />
-          <FieldInput field={{ key: 'flagStripe', type: 'toggle', label: 'UAE flag stripe under the header' }} value={theme.flagStripe} onChange={v => set('flagStripe', v)} />
+          <FieldInput field={{ key: 'flagStripe', type: 'toggle', label: 'Gold accent stripe under the header' }} value={theme.flagStripe} onChange={v => set('flagStripe', v)} />
         </div>
       </div>
       <button type="button" onClick={() => onChange(clone(DEFAULT_THEME))}
@@ -227,6 +229,8 @@ function SeoPanel({ seo, onChange }: { seo: any; onChange: (v: any) => void }) {
 /* ─── Builder ───────────────────────────────────────────────────────────── */
 
 export default function Builder() {
+  // Without site_editor.edit the builder still opens (to preview / export), but can't publish.
+  const canEdit = useCan()('site_editor', 'edit');
   const [saved, setSaved] = useState<Draft | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -283,7 +287,7 @@ export default function Builder() {
   }, [dirty.any]);
 
   const save = useCallback(async () => {
-    if (!draft || saving) return;
+    if (!draft || saving || !canEdit) return;
     setSaving(true);
     try {
       const next = clone(saved!) as Draft;
@@ -300,7 +304,7 @@ export default function Builder() {
     } finally {
       setSaving(false);
     }
-  }, [draft, saved, dirty, saving]);
+  }, [draft, saved, dirty, saving, canEdit]);
 
   // Cmd/Ctrl+S saves.
   useEffect(() => {
@@ -327,7 +331,7 @@ export default function Builder() {
     );
   }
   if (!draft) {
-    return <div className="h-full grid place-items-center text-sm text-gray-500"><span className="flex items-center gap-2"><Loader2 size={16} className="animate-spin" /> Loading the Website Builder…</span></div>;
+    return <BuilderSkeleton />;
   }
 
   const sections = draft.homepage.sections;
@@ -483,7 +487,7 @@ export default function Builder() {
             {dirty.any ? 'Unpublished changes' : 'All changes published'}
           </p>
         </div>
-        <div className="mx-auto hidden md:flex p-0.5 rounded-lg bg-gray-100">
+        <div data-tour="site-builder-devices" className="mx-auto hidden md:flex p-0.5 rounded-lg bg-gray-100">
           {([['desktop', Laptop], ['tablet', Tablet], ['mobile', Smartphone]] as const).map(([d, I]) => (
             <button key={d} type="button" onClick={() => { setDevice(d); setShowPreview(true); }} title={`${d[0].toUpperCase()}${d.slice(1)} preview`}
               className={`grid place-items-center w-9 h-8 rounded-md transition ${device === d && showPreview ? 'bg-white shadow-sm text-gray-900' : 'text-gray-500 hover:text-gray-800'}`}>
@@ -497,14 +501,14 @@ export default function Builder() {
         </div>
         <div className="ml-auto md:ml-0 flex items-center gap-2">
           <div className="relative">
-            <button type="button" onClick={() => setMenuOpen(v => !v)} className="grid place-items-center w-9 h-9 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50"><MoreHorizontal size={16} /></button>
+            <button data-tour="site-builder-menu" type="button" onClick={() => setMenuOpen(v => !v)} className="grid place-items-center w-9 h-9 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50"><MoreHorizontal size={16} /></button>
             {menuOpen && (
               <>
                 <div className="fixed inset-0 z-30" onClick={() => setMenuOpen(false)} />
                 <div className="absolute right-0 top-full mt-1 z-40 w-56 bg-white rounded-xl border border-gray-200 shadow-xl p-1.5 text-[13px]">
                   <a href="/" target="_blank" rel="noopener noreferrer" className="flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-gray-50 text-gray-700"><ExternalLink size={14} /> View live site</a>
                   <button type="button" onClick={exportJson} className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-gray-50 text-gray-700"><Download size={14} /> Export backup (JSON)</button>
-                  <button type="button" onClick={() => { importRef.current?.click(); setMenuOpen(false); }} className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-gray-50 text-gray-700"><FileUp size={14} /> Import backup</button>
+                  {canEdit && <button type="button" onClick={() => { importRef.current?.click(); setMenuOpen(false); }} className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-gray-50 text-gray-700"><FileUp size={14} /> Import backup</button>}
                   <div className="h-px bg-gray-100 my-1" />
                   <button type="button" onClick={discard} disabled={!dirty.any} className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-red-50 text-red-600 disabled:opacity-40 disabled:pointer-events-none"><RotateCcw size={14} /> Discard changes</button>
                 </div>
@@ -512,17 +516,21 @@ export default function Builder() {
             )}
             <input ref={importRef} type="file" accept="application/json,.json" className="hidden" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) importJson(f); }} />
           </div>
-          <button type="button" onClick={save} disabled={!dirty.any || saving} title="Publish (⌘S)"
+          {canEdit ? (
+          <button data-tour="site-builder-publish" type="button" onClick={save} disabled={!dirty.any || saving} title="Publish (⌘S)"
             className="flex items-center gap-2 h-9 px-4 rounded-lg bg-emerald-700 text-white text-[13px] font-semibold hover:bg-emerald-800 disabled:opacity-40 transition">
             {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} {saving ? 'Publishing…' : 'Publish'}
           </button>
+          ) : (
+            <span className="h-9 px-3 inline-flex items-center rounded-lg bg-gray-100 text-gray-500 text-[12px] font-semibold" title="You can preview the site editor but not publish changes">View only</span>
+          )}
         </div>
       </div>
 
       <div className="flex-1 flex min-h-0">
         {/* Navigator */}
-        <aside className={`${mobileEditor ? 'hidden sm:flex' : 'flex w-full sm:w-60'} sm:w-60 shrink-0 flex-col border-r border-gray-200 bg-gray-50/70`}>
-          <div className="p-2 space-y-0.5 border-b border-gray-200">
+        <aside data-tour="site-builder-navigator" className={`${mobileEditor ? 'hidden sm:flex' : 'flex w-full sm:w-60'} sm:w-60 shrink-0 flex-col border-r border-gray-200 bg-gray-50/70`}>
+          <div data-tour="site-builder-site-settings" className="p-2 space-y-0.5 border-b border-gray-200">
             <p className="px-2.5 pt-1.5 pb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-gray-400">Site</p>
             {navItem({ kind: 'theme' }, <Palette size={15} />, 'Theme & colours')}
             {navItem({ kind: 'navbar' }, <PanelTop size={15} />, 'Header', dirty.navbar)}
@@ -533,7 +541,7 @@ export default function Builder() {
             <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-gray-400 flex items-center gap-1.5"><Layout size={12} /> Homepage sections</p>
             <button type="button" onClick={() => setAdding(true)} title="Add section" className="grid place-items-center w-6 h-6 rounded-md text-emerald-700 hover:bg-emerald-50"><Plus size={15} /></button>
           </div>
-          <div className="flex-1 overflow-y-auto px-2 pb-3">
+          <div data-tour="site-builder-sections" className="flex-1 overflow-y-auto px-2 pb-3">
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
               <SortableContext items={sections.map(s => s.id)} strategy={verticalListSortingStrategy}>
                 <div className="space-y-0.5">
@@ -545,7 +553,7 @@ export default function Builder() {
                 </div>
               </SortableContext>
             </DndContext>
-            <button type="button" onClick={() => setAdding(true)}
+            <button data-tour="site-builder-add-section" type="button" onClick={() => setAdding(true)}
               className="mt-2 w-full flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-gray-300 py-2 text-[12px] font-semibold text-gray-500 hover:border-emerald-600 hover:text-emerald-700 hover:bg-white transition">
               <Plus size={13} /> Add section
             </button>
@@ -553,7 +561,7 @@ export default function Builder() {
         </aside>
 
         {/* Editor */}
-        <div className={`${mobileEditor ? 'block' : 'hidden sm:block'} ${showPreview ? 'w-full sm:w-[400px] xl:w-[420px] shrink-0' : 'flex-1'} overflow-y-auto border-r border-gray-200 bg-white`}>
+        <div data-tour="site-builder-editor" className={`${mobileEditor ? 'block' : 'hidden sm:block'} ${showPreview ? 'w-full sm:w-[400px] xl:w-[420px] shrink-0' : 'flex-1'} overflow-y-auto border-r border-gray-200 bg-white`}>
           <button type="button" onClick={() => setMobileEditor(false)} className="sm:hidden flex items-center gap-1 px-4 pt-3 text-[13px] font-semibold text-emerald-700">
             <ChevronLeft size={16} /> All sections
           </button>
@@ -562,7 +570,7 @@ export default function Builder() {
 
         {/* Preview */}
         {showPreview && (
-          <div className="hidden lg:block flex-1 min-w-0">
+          <div data-tour="site-builder-preview" className="hidden lg:block flex-1 min-w-0">
             <Preview draft={draft} device={device} selectedId={selectedId} focusSlide={focusSlide}
               onPick={id => setPanel({ kind: 'section', id })} />
           </div>

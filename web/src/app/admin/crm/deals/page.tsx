@@ -1,17 +1,22 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { useCurrency } from '@/lib/useSettings';
+import { useCan } from '@/lib/auth';
 import toast from 'react-hot-toast';
+import { LoadingOverlay, Skeleton, Spinner, StatSkeleton } from '@/components/ui/Loaders';
 import Modal from '@/components/admin/Modal';
 import {
   DndContext, useDraggable, useDroppable, PointerSensor, useSensor, useSensors,
   type DragEndEvent,
 } from '@dnd-kit/core';
 import {
-  Plus, Search, DollarSign, TrendingUp, Percent, Target, Calendar,
+  Plus, Search, DollarSign, TrendingUp, Percent, Target, Calendar, ArrowRight, Hourglass, Users,
 } from 'lucide-react';
+import DealFormModal from '@/components/admin/crm/DealFormModal';
+import { ScoreChip, serviceTitle, useCrmUsers, useServiceLines } from '@/components/admin/crm/crmMeta';
 
 const STAGES = ['LEAD', 'QUALIFIED', 'PROPOSAL', 'NEGOTIATION', 'WON', 'LOST'] as const;
 type Stage = typeof STAGES[number];
@@ -22,14 +27,14 @@ const STAGE_LABELS: Record<Stage, string> = {
 };
 
 const STAGE_COLORS: Record<Stage, string> = {
-  LEAD: '#94a3b8', QUALIFIED: '#3b82f6', PROPOSAL: '#a855f7',
-  NEGOTIATION: '#f59e0b', WON: '#10b981', LOST: '#ef4444',
+  LEAD: '#94a3b8', QUALIFIED: '#5F7891', PROPOSAL: '#8A6D42',
+  NEGOTIATION: '#C3A16A', WON: '#1F8A57', LOST: '#D23A4C',
 };
 
 const fmt = (n: number, cur = 'AED') =>
   `${cur} ${(n || 0).toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
 
-function KpiCard({ label, value, icon: Icon, color = '#6366f1' }: any) {
+function KpiCard({ label, value, icon: Icon, color = '#102638' }: any) {
   return (
     <div className="bg-white rounded-2xl border border-gray-100 p-4 shadow-sm">
       <div className="w-9 h-9 rounded-xl flex items-center justify-center mb-3" style={{ background: color + '18' }}>
@@ -50,7 +55,7 @@ function OwnerBadge({ name }: { name?: string }) {
   );
 }
 
-function DealCard({ deal, onOpen, disabled }: { deal: any; onOpen: () => void; disabled: boolean }) {
+function DealCard({ deal, onOpen, disabled, services }: { deal: any; onOpen: () => void; disabled: boolean; services?: any[] }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: deal.id,
     data: { deal },
@@ -66,17 +71,44 @@ function DealCard({ deal, onOpen, disabled }: { deal: any; onOpen: () => void; d
       style={style}
       {...listeners}
       {...attributes}
+      data-tour="crm-deals-card"
       onClick={onOpen}
-      className={`bg-white rounded-xl border border-gray-200 p-3 shadow-sm hover:shadow-md transition-shadow cursor-pointer touch-none ${
+      className={`relative bg-white rounded-xl border border-gray-200 p-3 shadow-sm hover:shadow-md transition-shadow cursor-pointer touch-none ${
         isDragging ? 'opacity-60 ring-2 ring-primary-300' : ''
       } ${disabled ? 'opacity-50 pointer-events-none' : ''}`}
     >
-      <p className="text-sm font-bold text-gray-800 leading-snug line-clamp-2">{deal.title}</p>
+      {disabled && <span className="absolute top-2 right-2 z-10"><Spinner size={14} /></span>}
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-sm font-bold text-gray-800 leading-snug line-clamp-2">{deal.title}</p>
+        <ScoreChip score={deal.score} label="Deal score" />
+      </div>
       <p className="text-xs text-gray-400 mt-0.5 truncate">{deal.client?.companyName}</p>
+      {(deal.serviceLine || deal.isStale || deal.headcount) && (
+        <div className="flex flex-wrap items-center gap-1 mt-1.5">
+          {deal.serviceLine && (
+            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-primary-50 text-primary-500 truncate max-w-[140px]">{serviceTitle(services, deal.serviceLine)}</span>
+          )}
+          {deal.headcount ? (
+            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-gray-100 text-gray-500 flex items-center gap-0.5"><Users size={9} />{deal.headcount}</span>
+          ) : null}
+          {deal.isStale && (
+            <span title="No activity in 14 days" className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-700 flex items-center gap-0.5"><Hourglass size={9} />Stale</span>
+          )}
+        </div>
+      )}
       <div className="flex items-center justify-between mt-2.5">
         <span className="text-sm font-bold text-gray-900">{fmt(deal.value, deal.currency)}</span>
         <OwnerBadge name={deal.owner?.name} />
       </div>
+      {deal.nextStep && !['WON', 'LOST'].includes(deal.stage) && (
+        <div className={`flex items-start gap-1 mt-2 text-[10px] rounded-lg px-2 py-1 ${deal.nextStepOverdue ? 'bg-red-50 text-red-600' : 'bg-gray-50 text-gray-500'}`}>
+          <ArrowRight size={10} className="mt-0.5 shrink-0" />
+          <span className="line-clamp-2">
+            {deal.nextStep}
+            {deal.nextStepAt && <span className="font-bold"> · {new Date(deal.nextStepAt).toLocaleDateString('en-AE', { day: '2-digit', month: 'short' })}</span>}
+          </span>
+        </div>
+      )}
       {deal.expectedCloseDate && (
         <div className="flex items-center gap-1 mt-2 text-[10px] text-gray-400">
           <Calendar size={10} />
@@ -87,14 +119,16 @@ function DealCard({ deal, onOpen, disabled }: { deal: any; onOpen: () => void; d
   );
 }
 
-function KanbanColumn({ stage, deals, onOpen, movingId }: { stage: Stage; deals: any[]; onOpen: (id: string) => void; movingId: string | null }) {
+function KanbanColumn({ stage, deals, onOpen, movingId, services }: { stage: Stage; deals: any[]; onOpen: (id: string) => void; movingId: string | null; services?: any[] }) {
+  const cur = useCurrency();
   const { setNodeRef, isOver } = useDroppable({ id: stage });
   const total = deals.reduce((s, d) => s + (d.value || 0), 0);
 
   return (
     <div
       ref={setNodeRef}
-      className={`w-72 shrink-0 rounded-2xl border transition-colors ${
+      data-tour={`crm-deals-column-${stage.toLowerCase()}`}
+      className={`min-w-0 rounded-2xl border transition-colors ${
         isOver ? 'bg-primary-50/60 border-primary-300' : 'bg-gray-50 border-gray-100'
       }`}
     >
@@ -106,12 +140,12 @@ function KanbanColumn({ stage, deals, onOpen, movingId }: { stage: Stage; deals:
           </div>
           <span className="text-[11px] font-bold text-gray-400 bg-white border border-gray-200 rounded-full px-2 py-0.5">{deals.length}</span>
         </div>
-        <p className="text-[11px] text-gray-400 mt-1 font-semibold">{fmt(total)}</p>
+        <p className="text-[11px] text-gray-400 mt-1 font-semibold">{fmt(total, cur)}</p>
       </div>
-      <div className="p-2.5 space-y-2.5 min-h-[120px] max-h-[calc(100vh-330px)] overflow-y-auto">
+      <div className="p-2.5 space-y-2.5 min-h-[120px] max-h-[26rem] min-[1700px]:max-h-[calc(100vh-330px)] overflow-y-auto">
         {deals.length === 0 && <p className="text-[11px] text-gray-300 text-center py-6">No deals</p>}
         {deals.map(d => (
-          <DealCard key={d.id} deal={d} onOpen={() => onOpen(d.id)} disabled={movingId === d.id} />
+          <DealCard key={d.id} deal={d} onOpen={() => onOpen(d.id)} disabled={movingId === d.id} services={services} />
         ))}
       </div>
     </div>
@@ -119,13 +153,27 @@ function KanbanColumn({ stage, deals, onOpen, movingId }: { stage: Stage; deals:
 }
 
 export default function DealsBoardPage() {
+  const cur = useCurrency();
+  const can = useCan();
   const router = useRouter();
   const qc = useQueryClient();
 
   const [search, setSearch] = useState('');
   const [ownerId, setOwnerId] = useState('');
   const [tag, setTag] = useState('');
+  const [serviceLine, setServiceLine] = useState('');
+  const [staleOnly, setStaleOnly] = useState(false);
+  const [wonPrompt, setWonPrompt] = useState<{ dealId: string } | null>(null);
+  const [wonReason, setWonReason] = useState('');
+  const { data: services = [] } = useServiceLines();
   const [newOpen, setNewOpen] = useState(false);
+  // Deep link from dashboard quick actions: ?new=1 opens the create form.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('new') === '1') {
+      setNewOpen(true);
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  }, []);
   const [movingId, setMovingId] = useState<string | null>(null);
   const [lossPrompt, setLossPrompt] = useState<{ dealId: string; stage: Stage } | null>(null);
   const [lossReason, setLossReason] = useState('');
@@ -135,26 +183,24 @@ export default function DealsBoardPage() {
     if (search) p.set('search', search);
     if (ownerId) p.set('ownerId', ownerId);
     if (tag) p.set('tags', tag);
+    if (serviceLine) p.set('serviceLine', serviceLine);
     return p.toString();
   };
 
-  const { data: dealsData, isLoading } = useQuery({
-    queryKey: ['deals-board', search, ownerId, tag],
+  const { data: dealsData, isLoading, isFetching, isPlaceholderData } = useQuery({
+    queryKey: ['deals-board', search, ownerId, tag, serviceLine],
     queryFn: () => api.get(`/deals?${buildParams()}`).then(r => r.data),
+    placeholderData: keepPreviousData,
   });
 
-  const { data: stats } = useQuery({
+  const { data: stats, isLoading: statsLoading } = useQuery({
     queryKey: ['deals-stats'],
     queryFn: () => api.get('/deals/stats').then(r => r.data),
   });
 
-  const { data: users } = useQuery({
-    queryKey: ['users'],
-    queryFn: () => api.get('/users').then(r => r.data),
-    retry: false,
-  });
+  const { data: users } = useCrmUsers();
 
-  const deals = dealsData?.data || [];
+  const deals = (dealsData?.data || []).filter((d: any) => !staleOnly || d.isStale);
   const byStage = useMemo(() => {
     const grouped: Record<Stage, any[]> = { LEAD: [], QUALIFIED: [], PROPOSAL: [], NEGOTIATION: [], WON: [], LOST: [] };
     for (const d of deals) if (grouped[d.stage as Stage]) grouped[d.stage as Stage].push(d);
@@ -162,11 +208,12 @@ export default function DealsBoardPage() {
   }, [deals]);
 
   const stageMutation = useMutation({
-    mutationFn: ({ id, stage, lossReason: reason }: { id: string; stage: Stage; lossReason?: string }) =>
-      api.patch(`/deals/${id}/stage`, { stage, ...(reason ? { lossReason: reason } : {}) }),
+    mutationFn: ({ id, stage, lossReason: reason, wonReason: why }: { id: string; stage: Stage; lossReason?: string; wonReason?: string }) =>
+      api.patch(`/deals/${id}/stage`, { stage, ...(reason ? { lossReason: reason } : {}), ...(why ? { wonReason: why } : {}) }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['deals-board'] });
       qc.invalidateQueries({ queryKey: ['deals-stats'] });
+      qc.invalidateQueries({ queryKey: ['crm-dashboard'] });
     },
     onError: (e: any) => toast.error(e.response?.data?.error || 'Failed to move deal'),
     onSettled: () => setMovingId(null),
@@ -186,6 +233,11 @@ export default function DealsBoardPage() {
       setLossReason('');
       return;
     }
+    if (targetStage === 'WON') {
+      setWonPrompt({ dealId: deal.id });
+      setWonReason('');
+      return;
+    }
     setMovingId(deal.id);
     stageMutation.mutate({ id: deal.id, stage: targetStage });
   }
@@ -197,35 +249,44 @@ export default function DealsBoardPage() {
     setLossPrompt(null);
   }
 
+  function confirmWon() {
+    if (!wonPrompt) return;
+    setMovingId(wonPrompt.dealId);
+    stageMutation.mutate({ id: wonPrompt.dealId, stage: 'WON', wonReason: wonReason.trim() || undefined });
+    setWonPrompt(null);
+  }
+
   return (
-    <div className="p-5 min-h-screen bg-gray-50">
+    <div className="p-5 min-h-screen">
       {/* Header */}
-      <div className="flex items-center justify-between mb-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Deal Pipeline</h1>
           <p className="text-xs text-gray-400 mt-0.5">Track opportunities from lead to close</p>
         </div>
-        <button
+        {can('clients', 'create') && <button
+          data-tour="crm-deals-new"
           onClick={() => setNewOpen(true)}
           className="flex items-center gap-2 bg-primary-400 hover:bg-primary-500 text-white font-bold text-sm px-4 py-2.5 rounded-xl shadow-sm transition-colors"
         >
           <Plus size={15} /> New Deal
-        </button>
+        </button>}
       </div>
 
       {/* KPI tiles */}
+      {statsLoading && <StatSkeleton className="sm:grid-cols-4 mb-5" />}
       {stats && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
-          <KpiCard label="Total Open Value" value={fmt(stats.totalOpenValue)} icon={DollarSign} color="#6366f1" />
-          <KpiCard label="Weighted Forecast" value={fmt(stats.weightedForecast)} icon={TrendingUp} color="#10b981" />
-          <KpiCard label="Win Rate" value={`${stats.winRate}%`} icon={Percent} color="#f59e0b" />
-          <KpiCard label="Open Deals" value={stats.openCount} icon={Target} color="#a855f7" />
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5" data-tour="crm-deals-kpis">
+          <KpiCard label="Total Open Value" value={fmt(stats.totalOpenValue, cur)} icon={DollarSign} color="#102638" />
+          <KpiCard label="Weighted Forecast" value={fmt(stats.weightedForecast, cur)} icon={TrendingUp} color="#1F8A57" />
+          <KpiCard label="Win Rate" value={`${stats.winRate}%`} icon={Percent} color="#C3A16A" />
+          <KpiCard label="Open Deals" value={stats.openCount} icon={Target} color="#8A6D42" />
         </div>
       )}
 
       {/* Filters */}
-      <div className="flex flex-wrap gap-3 mb-4">
-        <div className="relative flex-1 min-w-[200px] max-w-sm">
+      <div className="flex flex-wrap gap-3 mb-4" data-tour="crm-deals-filters">
+        <div className="relative flex-1 basis-48 min-w-0 max-w-sm" data-tour="crm-deals-search">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
           <input
             value={search}
@@ -242,22 +303,47 @@ export default function DealsBoardPage() {
           <option value="">All Owners</option>
           {(users || []).map((u: any) => <option key={u.id} value={u.id}>{u.name}</option>)}
         </select>
+        <select
+          value={serviceLine}
+          onChange={e => setServiceLine(e.target.value)}
+          className="text-sm border border-gray-200 rounded-xl px-3 py-2 bg-white focus:outline-none"
+        >
+          <option value="">All Service Lines</option>
+          {services.map((s: any) => <option key={s.slug} value={s.slug}>{s.title}</option>)}
+          <option value="none">Not set</option>
+        </select>
         <input
           value={tag}
           onChange={e => setTag(e.target.value)}
           placeholder="Filter by tag…"
           className="text-sm border border-gray-200 rounded-xl px-3 py-2 bg-white focus:outline-none w-40"
         />
+        <button onClick={() => setStaleOnly(v => !v)} data-tour="crm-deals-stale-toggle"
+          className={`flex items-center gap-1.5 text-sm font-semibold px-3 py-2 rounded-xl border ${staleOnly ? 'border-amber-300 bg-amber-50 text-amber-700' : 'border-gray-200 bg-white text-gray-600'}`}>
+          <Hourglass size={13} /> Stale only
+        </button>
       </div>
 
       {/* Board */}
       {isLoading ? (
-        <div className="flex items-center justify-center h-40">
-          <div className="w-7 h-7 border-2 border-primary-200 border-t-primary-500 rounded-full animate-spin" />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 min-[1700px]:grid-cols-6 gap-3 pb-4" data-tour="crm-deals-board" role="status" aria-label="Loading deals">
+          {STAGES.map(stage => (
+            <div key={stage} className="min-w-0 rounded-2xl border border-gray-200 bg-gray-50/60 p-3 space-y-3">
+              <div className="flex items-center justify-between"><Skeleton className="h-3.5 w-24" /><Skeleton className="h-4 w-6 rounded-full" /></div>
+              {Array.from({ length: 3 }, (_, i) => (
+                <div key={i} className="rounded-xl border border-gray-100 bg-white p-3 space-y-2">
+                  <Skeleton className="h-3.5 w-4/5" />
+                  <Skeleton className="h-2.5 w-1/2" />
+                  <div className="flex items-center justify-between pt-1"><Skeleton className="h-3 w-16" /><Skeleton className="w-5 h-5 rounded-full" /></div>
+                </div>
+              ))}
+            </div>
+          ))}
         </div>
       ) : (
+        <LoadingOverlay show={isFetching && isPlaceholderData}>
         <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
-          <div className="flex gap-4 overflow-x-auto pb-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 min-[1700px]:grid-cols-6 gap-3 pb-4" data-tour="crm-deals-board">
             {STAGES.map(stage => (
               <KanbanColumn
                 key={stage}
@@ -265,10 +351,12 @@ export default function DealsBoardPage() {
                 deals={byStage[stage]}
                 onOpen={id => router.push(`/admin/crm/deals/${id}`)}
                 movingId={movingId}
+                services={services}
               />
             ))}
           </div>
         </DndContext>
+        </LoadingOverlay>
       )}
 
       {/* Loss reason modal */}
@@ -292,136 +380,33 @@ export default function DealsBoardPage() {
               disabled={!lossReason.trim() || stageMutation.isPending}
               className="btn-primary text-sm py-2 px-4 disabled:opacity-50"
             >
-              {stageMutation.isPending ? 'Saving…' : 'Confirm Lost'}
+              {stageMutation.isPending ? <span className="inline-flex items-center gap-2"><Spinner size={14} onDark /> Saving…</span> : 'Confirm Lost'}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Won reason modal */}
+      <Modal isOpen={!!wonPrompt} onClose={() => setWonPrompt(null)} title="Mark Deal as Won" size="sm">
+        <div className="space-y-3">
+          <p className="text-sm text-gray-500">What won this deal? This helps the team repeat it (optional).</p>
+          <div>
+            <label className="label">Win reason</label>
+            <input autoFocus value={wonReason} onChange={e => setWonReason(e.target.value)}
+              placeholder="e.g. Fast turnaround, competitive per-head rate…" className="input" />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button onClick={() => setWonPrompt(null)} className="btn-outline text-sm py-2 px-4">Cancel</button>
+            <button onClick={confirmWon} disabled={stageMutation.isPending}
+              className="text-sm font-bold bg-emerald-600 text-white px-4 py-2 rounded-xl hover:bg-emerald-700 disabled:opacity-50">
+              Confirm Won
             </button>
           </div>
         </div>
       </Modal>
 
       {/* New deal modal */}
-      <NewDealModal isOpen={newOpen} onClose={() => setNewOpen(false)} />
+      <DealFormModal isOpen={newOpen} onClose={() => setNewOpen(false)} onSaved={(d: any) => router.push(`/admin/crm/deals/${d.id}`)} />
     </div>
-  );
-}
-
-function NewDealModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
-  const router = useRouter();
-  const qc = useQueryClient();
-
-  const [title, setTitle] = useState('');
-  const [titleTouched, setTitleTouched] = useState(false);
-  const [clientId, setClientId] = useState('');
-  const [value, setValue] = useState('');
-  const [currency, setCurrency] = useState('AED');
-  const [stage, setStage] = useState<Stage>('LEAD');
-  const [expectedCloseDate, setExpectedCloseDate] = useState('');
-  const [ownerId, setOwnerId] = useState('');
-
-  const { data: clients } = useQuery({
-    queryKey: ['clients-list'],
-    queryFn: () => api.get('/clients?limit=100').then(r => r.data.data),
-    enabled: isOpen,
-  });
-  const { data: users } = useQuery({
-    queryKey: ['users'],
-    queryFn: () => api.get('/users').then(r => r.data),
-    enabled: isOpen,
-    retry: false,
-  });
-
-  function reset() {
-    setTitle(''); setTitleTouched(false); setClientId(''); setValue('');
-    setCurrency('AED'); setStage('LEAD'); setExpectedCloseDate(''); setOwnerId('');
-  }
-
-  function handleClientChange(id: string) {
-    setClientId(id);
-    if (!titleTouched) {
-      const c = (clients || []).find((c: any) => c.id === id);
-      if (c) setTitle(`${c.companyName} — Opportunity`);
-    }
-  }
-
-  const createMutation = useMutation({
-    mutationFn: () => api.post('/deals', {
-      title, clientId,
-      value: value ? Number(value) : 0,
-      currency, stage,
-      expectedCloseDate: expectedCloseDate || undefined,
-      ownerId: ownerId || undefined,
-    }).then(r => r.data),
-    onSuccess: (deal: any) => {
-      qc.invalidateQueries({ queryKey: ['deals-board'] });
-      qc.invalidateQueries({ queryKey: ['deals-stats'] });
-      toast.success('Deal created');
-      onClose();
-      reset();
-      router.push(`/admin/crm/deals/${deal.id}`);
-    },
-    onError: (e: any) => toast.error(e.response?.data?.error || 'Failed to create deal'),
-  });
-
-  return (
-    <Modal isOpen={isOpen} onClose={() => { onClose(); reset(); }} title="New Deal" size="md">
-      <div className="space-y-3.5">
-        <div>
-          <label className="label">Client</label>
-          <select value={clientId} onChange={e => handleClientChange(e.target.value)} className="input">
-            <option value="">Select client…</option>
-            {(clients || []).map((c: any) => <option key={c.id} value={c.id}>{c.companyName}</option>)}
-          </select>
-        </div>
-        <div>
-          <label className="label">Deal Title</label>
-          <input
-            value={title}
-            onChange={e => { setTitle(e.target.value); setTitleTouched(true); }}
-            placeholder="e.g. Acme Corp — Staffing Contract"
-            className="input"
-          />
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="label">Value</label>
-            <input type="number" min="0" value={value} onChange={e => setValue(e.target.value)} placeholder="0" className="input" />
-          </div>
-          <div>
-            <label className="label">Currency</label>
-            <select value={currency} onChange={e => setCurrency(e.target.value)} className="input">
-              {['AED', 'USD', 'EUR', 'GBP'].map(c => <option key={c}>{c}</option>)}
-            </select>
-          </div>
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="label">Stage</label>
-            <select value={stage} onChange={e => setStage(e.target.value as Stage)} className="input">
-              {STAGES.map(s => <option key={s} value={s}>{STAGE_LABELS[s]}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="label">Expected Close</label>
-            <input type="date" value={expectedCloseDate} onChange={e => setExpectedCloseDate(e.target.value)} className="input" />
-          </div>
-        </div>
-        <div>
-          <label className="label">Owner</label>
-          <select value={ownerId} onChange={e => setOwnerId(e.target.value)} className="input">
-            <option value="">Assign to me</option>
-            {(users || []).map((u: any) => <option key={u.id} value={u.id}>{u.name}</option>)}
-          </select>
-        </div>
-        <div className="flex justify-end gap-2 pt-2">
-          <button onClick={() => { onClose(); reset(); }} className="btn-outline text-sm py-2 px-4">Cancel</button>
-          <button
-            onClick={() => createMutation.mutate()}
-            disabled={!title.trim() || !clientId || createMutation.isPending}
-            className="btn-primary text-sm py-2 px-4 disabled:opacity-50"
-          >
-            {createMutation.isPending ? 'Creating…' : 'Create Deal'}
-          </button>
-        </div>
-      </div>
-    </Modal>
   );
 }

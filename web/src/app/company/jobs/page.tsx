@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { Plus, Briefcase, MapPin, Clock, CheckCircle2, Eye, Pencil, Trash2 } from 'lucide-react';
 import { useCategories, useIndustries } from '@/lib/taxonomy';
+import { Skeleton, Spinner } from '@/components/ui/Loaders';
 
 const STATUS_COLORS: Record<string, string> = {
   OPEN: 'bg-emerald-100 text-emerald-700',
@@ -59,7 +60,9 @@ export default function CompanyJobsPage() {
 
   const withdrawMutation = useMutation({
     mutationFn: (id: string) => clientApi(accessToken!).delete(`/api/jobs/mine/${id}`),
-    onSuccess: () => {
+    onSuccess: (_res, id) => {
+      // Drop the row at once instead of waiting for the refetch.
+      qc.setQueryData(['company-jobs'], (old: any) => Array.isArray(old) ? old.filter((j: any) => j.id !== id) : old);
       qc.invalidateQueries({ queryKey: ['company-jobs'] });
       toast.success('Job request withdrawn');
     },
@@ -111,7 +114,7 @@ export default function CompanyJobsPage() {
       </div>
 
       {open && (
-        <div className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4 mb-5">
+        <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-5 space-y-4 mb-5">
           <h2 className="text-sm font-bold text-gray-800">
             {editingId ? 'Edit Job Request' : 'New Job Request'}
           </h2>
@@ -181,19 +184,26 @@ export default function CompanyJobsPage() {
             <button onClick={cancelEdit} className="btn-outline text-sm py-2 px-4">Cancel</button>
             <button onClick={() => submitMutation.mutate()} disabled={!form.title || submitMutation.isPending} className="btn-primary text-sm py-2 px-4 disabled:opacity-50">
               {submitMutation.isPending
-                ? 'Saving…'
+                ? <><Spinner size={14} onDark /> Saving…</>
                 : editingId ? 'Save Changes' : 'Submit Job Request'}
             </button>
           </div>
         </div>
       )}
 
-      <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
+      <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] overflow-hidden">
         <div className="px-5 py-4 border-b border-gray-100">
           <p className="font-bold text-gray-800 text-sm">Your Job Requests ({list.length})</p>
         </div>
         {isLoading ? (
-          <div className="p-8 text-center text-gray-400 text-sm">Loading…</div>
+          <div role="status" aria-label="Loading jobs" className="divide-y divide-gray-50">
+            {[0, 1, 2, 3].map(i => (
+              <div key={i} className="px-5 py-4 flex items-start justify-between gap-3">
+                <div className="flex-1 min-w-0 space-y-2"><Skeleton className="h-3.5 w-1/2" /><Skeleton className="h-2.5 w-2/3" /></div>
+                <div className="flex flex-col items-end gap-1.5 shrink-0"><Skeleton className="h-4 w-14 rounded-full" /><Skeleton className="h-4 w-24 rounded-full" /></div>
+              </div>
+            ))}
+          </div>
         ) : list.length === 0 ? (
           <div className="p-8 text-center text-gray-400 text-sm">
             <Briefcase size={28} className="text-gray-300 mx-auto mb-3" />
@@ -252,7 +262,7 @@ export default function CompanyJobsPage() {
                         title="Withdraw this request"
                         className="p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors disabled:opacity-40"
                       >
-                        <Trash2 size={12} />
+                        {withdrawMutation.isPending && withdrawMutation.variables === job.id ? <Spinner size={12} /> : <Trash2 size={12} />}
                       </button>
                     </div>
                   )}

@@ -140,7 +140,7 @@ function BlockThumb({ id }: { id: string }) {
     return <div className="flex flex-col gap-1 h-full justify-center items-center">{bar('50%', dark ? 'bg-white' : 'bg-gray-400', 'h-2')}{bar('80%')}{bar('65%')}</div>;
   })();
   return (
-    <div className={`h-[74px] rounded-lg p-2.5 overflow-hidden ${dark ? 'bg-gradient-to-br from-[#0A3D4C] to-[#061E26]' : 'bg-gray-50 border border-gray-100'}`}>{inner}</div>
+    <div className={`h-[74px] rounded-lg p-2.5 overflow-hidden ${dark ? 'bg-gradient-to-br from-[#0B1B29] to-[#081520]' : 'bg-gray-50 border border-gray-100'}`}>{inner}</div>
   );
 }
 

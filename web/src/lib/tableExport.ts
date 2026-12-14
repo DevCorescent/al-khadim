@@ -4,9 +4,8 @@
  * `exportValue(row)` accessor per column for columns whose `render()` returns
  * JSX (badges, buttons, etc.) — falls back to the raw `row[key]` otherwise.
  */
-import * as XLSX from 'xlsx';
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
+// xlsx and jspdf are several hundred KB each. They are imported on demand when an
+// export actually runs, so they are not part of every admin page's JavaScript.
 
 export interface ExportColumn {
   key: string;
@@ -51,7 +50,8 @@ export function exportToCSV(columns: ExportColumn[], data: any[], filename: stri
   downloadBlob(blob, timestampedName(filename, 'csv'));
 }
 
-export function exportToXLSX(columns: ExportColumn[], data: any[], filename: string) {
+export async function exportToXLSX(columns: ExportColumn[], data: any[], filename: string) {
+  const XLSX = await import('xlsx');
   const rows = [columns.map((c) => c.label), ...toRows(columns, data)];
   const ws = XLSX.utils.aoa_to_sheet(rows);
   ws['!cols'] = columns.map(() => ({ wch: 18 }));
@@ -60,7 +60,8 @@ export function exportToXLSX(columns: ExportColumn[], data: any[], filename: str
   XLSX.writeFile(wb, timestampedName(filename, 'xlsx'));
 }
 
-export function exportToPDF(columns: ExportColumn[], data: any[], filename: string, title?: string) {
+export async function exportToPDF(columns: ExportColumn[], data: any[], filename: string, title?: string) {
+  const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
   const doc = new jsPDF({ orientation: columns.length > 6 ? 'landscape' : 'portrait' });
   if (title) {
     doc.setFontSize(13);
@@ -90,10 +91,10 @@ function downloadBlob(blob: Blob, filename: string) {
 
 export type ExportFormat = 'csv' | 'xlsx' | 'pdf';
 
-export function runExport(format: ExportFormat, columns: ExportColumn[], data: any[], filename: string, title?: string) {
+export async function runExport(format: ExportFormat, columns: ExportColumn[], data: any[], filename: string, title?: string) {
   if (!data.length) return false;
   if (format === 'csv') exportToCSV(columns, data, filename);
-  else if (format === 'xlsx') exportToXLSX(columns, data, filename);
-  else exportToPDF(columns, data, filename, title);
+  else if (format === 'xlsx') await exportToXLSX(columns, data, filename);
+  else await exportToPDF(columns, data, filename, title);
   return true;
 }

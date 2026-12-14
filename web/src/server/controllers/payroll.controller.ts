@@ -4,6 +4,15 @@ import { PayrollStatus } from '@/generated/prisma/client';
 import { requirePermission } from '../permissions';
 import { HttpError, body, handler, json, query } from '../http';
 import { pickFields, toNumber } from '../validate';
+import { postPayroll, postPayrollPayment } from '../accounting/posting';
+import { ensureChartOfAccounts } from '../accounting/chart';
+import { fmtMoney } from '../accounting/db';
+import { emitAutomation } from '../automation/events';
+import { payrollTimeFor, AUTO_NOTE_RE } from '../hr/payrollTime';
+import { logEmployee, staffActor } from '../hr/employeeLog';
+
+const TX_OPTIONS = { maxWait: 10_000, timeout: 120_000 };
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 const STATUSES = Object.values(PayrollStatus) as string[];
 const AMOUNT_FIELDS = ['basicSalary', 'allowances', 'overtime', 'deductions'] as const;
@@ -42,7 +51,7 @@ export const list = handler(async (req) => {
 });
 
 export const processPayroll = handler(async (req) => {
-  await requirePermission(req, 'payroll', 'create');
+  const user = await requirePermission(req, 'payroll', 'create');
   const { month: rawMonth, year: rawYear, employeeIds } = (await body(req)) || {};
   const month = parseMonth(rawMonth);
   const year = parseYear(rawYear);
@@ -55,51 +64,72 @@ export const processPayroll = handler(async (req) => {
   });
   const ids = employees.map((e) => e.id);
 
-  // Whole month: [1st of month, 1st of next month).
-  const [attendances, existing] = await Promise.all([
-    prisma.attendance.findMany({
-      where: { employeeId: { in: ids }, date: { gte: new Date(year, month - 1, 1), lt: new Date(year, month, 1) } },
-      select: { employeeId: true, overtime: true },
-    }),
-    prisma.payroll.findMany({ where: { employeeId: { in: ids }, month, year } }),
-  ]);
-  const overtimeHours: Record<string, number> = {};
-  attendances.forEach((a) => { overtimeHours[a.employeeId] = (overtimeHours[a.employeeId] || 0) + (a.overtime || 0); });
+  const existing = await prisma.payroll.findMany({ where: { employeeId: { in: ids }, month, year } });
   const existingByEmployee = new Map(existing.map((p) => [p.employeeId, p]));
 
   // Payroll that has already been paid is never recalculated.
   const toProcess = employees.filter((emp) => existingByEmployee.get(emp.id)?.status !== 'PAID');
 
+  // Overtime (approved timesheets, else attendance) and unpaid-leave deductions — src/server/hr/payrollTime.ts.
+  const time = new Map<string, Awaited<ReturnType<typeof payrollTimeFor>>>();
+  for (const emp of toProcess) time.set(emp.id, await payrollTimeFor(emp, month, year));
+
   try {
-    const payrolls = await prisma.$transaction(toProcess.map((emp) => {
-      const overtimePay = (emp.basicSalary / 30 / 8) * 1.5 * (overtimeHours[emp.id] || 0);
+    await ensureChartOfAccounts();
+    const payrolls = await prisma.$transaction(async (tx) => {
+      const out = [];
+      for (const emp of toProcess) {
+      const t = time.get(emp.id)!;
+      const overtimePay = t.overtimePay;
       const prev = existingByEmployee.get(emp.id);
-      // Keep allowances/deductions already entered on an existing record.
-      const allowances = prev?.allowances || 0;
-      const deductions = prev?.deductions || 0;
+      // Keep allowances/deductions already entered on an existing record; the automatic
+      // unpaid-leave deduction (tagged in notes) is replaced, not added again.
+      const prevAuto = Number(prev?.notes?.match(AUTO_NOTE_RE)?.[1] || 0);
+      const allowances = prev ? prev.allowances || 0 : (emp.housingAllowance || 0) + (emp.transportAllowance || 0) + (emp.otherAllowance || 0);
+      const manualDeductions = Math.max(0, (prev?.deductions || 0) - prevAuto);
+      const deductions = Math.round((manualDeductions + t.unpaidDeduction) * 100) / 100;
       const grossSalary = emp.basicSalary + allowances + overtimePay;
       const netSalary = grossSalary - deductions;
+      const notes = `${(prev?.notes || '').replace(AUTO_NOTE_RE, '').trim()}\n${t.note}`.trim();
 
-      return prisma.payroll.upsert({
+      const saved = await tx.payroll.upsert({
         where: { employeeId_month_year: { employeeId: emp.id, month, year } },
-        update: { basicSalary: emp.basicSalary, overtime: overtimePay, grossSalary, netSalary, status: 'PROCESSED' },
+        update: { basicSalary: emp.basicSalary, overtime: overtimePay, deductions, grossSalary, netSalary, notes, status: 'PROCESSED' },
         create: {
           employeeId: emp.id,
           month,
           year,
           basicSalary: emp.basicSalary,
-          allowances: 0,
+          allowances,
           overtime: overtimePay,
-          deductions: 0,
+          deductions,
           grossSalary,
           netSalary,
+          notes,
           currency: emp.currency,
           status: 'PROCESSED',
         },
       });
-    }));
+      if (t.timesheetIds.length) {
+        await tx.timesheet.updateMany({ where: { id: { in: t.timesheetIds }, payrollId: null }, data: { payrollId: saved.id } });
+      }
+      // Re-processing moves an approved record back to PROCESSED, which unposts it.
+      await postPayroll(saved.id, { db: tx });
+      out.push(saved);
+      }
+      return out;
+    }, TX_OPTIONS);
 
-    return json({ processed: payrolls.length, payrolls });
+    for (const p of payrolls) {
+      const t = time.get(p.employeeId);
+      void logEmployee({
+        employeeId: p.employeeId, category: 'PAYROLL', action: 'generated',
+        title: `Payroll ${MONTH_NAMES[month - 1]} ${year} generated: net ${fmtMoney(p.netSalary)}`,
+        details: t ? t.breakdown.map((b) => `${b.label}: ${fmtMoney(b.amount)}`).join('\n') || null : null,
+        ref: { type: 'PAYROLL', id: p.id }, actor: staffActor(user),
+      });
+    }
+    return json({ processed: payrolls.length, payrolls, time: Object.fromEntries(time) });
   } catch (err: any) {
     return json({ error: err.message }, 400);
   }
@@ -123,7 +153,12 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
   data.grossSalary = merged.basicSalary + merged.allowances + merged.overtime;
   data.netSalary = data.grossSalary - merged.deductions;
 
-  const payroll = await prisma.payroll.update({ where: { id: params.id }, data });
+  await ensureChartOfAccounts();
+  const payroll = await prisma.$transaction(async (tx) => {
+    const saved = await tx.payroll.update({ where: { id: params.id }, data });
+    await postPayroll(saved.id, { db: tx });
+    return saved;
+  }, TX_OPTIONS);
   return json(payroll);
 });
 
@@ -132,10 +167,15 @@ export const approve = handler<{ id: string }>(async (req, { params }) => {
   const existing = await prisma.payroll.findUnique({ where: { id: params.id }, select: { status: true } });
   if (!existing) return json({ error: 'Payroll not found' }, 404);
   if (existing.status === 'PAID') return json({ error: 'Already marked paid' }, 400);
-  const payroll = await prisma.payroll.update({
-    where: { id: params.id },
-    data: { status: 'APPROVED' },
-  });
+  await ensureChartOfAccounts();
+  const payroll = await prisma.$transaction(async (tx) => {
+    const saved = await tx.payroll.update({
+      where: { id: params.id },
+      data: { status: 'APPROVED' },
+    });
+    await postPayroll(saved.id, { db: tx }); // Dr salaries, Cr salaries payable / deductions
+    return saved;
+  }, TX_OPTIONS);
   return json(payroll);
 });
 
@@ -148,6 +188,7 @@ export const pay = handler<{ id: string }>(async (req, { params }) => {
   if (existing.status !== 'APPROVED') return json({ error: 'Only approved payroll can be paid' }, 400);
 
   const { accountId, paymentMethod } = (await body(req)) || {};
+  await ensureChartOfAccounts();
   if (accountId) {
     const account = await prisma.bankAccount.findUnique({ where: { id: String(accountId) }, select: { id: true } });
     if (!account) return json({ error: 'Bank account not found' }, 400);
@@ -178,11 +219,44 @@ export const pay = handler<{ id: string }>(async (req, { params }) => {
           },
         });
       }
-      return tx.payroll.findUnique({ where: { id: params.id } });
-    });
+      await postPayroll(existing.id, { db: tx, userId: user.id });
+      await postPayrollPayment(existing.id, { db: tx, userId: user.id }); // Dr salaries payable, Cr bank
+      return tx.payroll.findUnique({ where: { id: params.id }, include: { employee: { select: { id: true, firstName: true, lastName: true, email: true } } } });
+    }, TX_OPTIONS);
+    if (payroll) {
+      const emp = payroll.employee;
+      void emitAutomation('PAYSLIP_ISSUED', {
+        type: 'EMPLOYEE', id: payroll.employeeId, email: emp?.email || null, name: emp ? `${emp.firstName} ${emp.lastName}`.trim() : null,
+      }, {
+        month: MONTH_NAMES[payroll.month - 1], year: payroll.year, period: `${MONTH_NAMES[payroll.month - 1]} ${payroll.year}`,
+        netSalary: fmtMoney(payroll.netSalary), grossSalary: fmtMoney(payroll.grossSalary), currency: payroll.currency,
+        paymentDate: (payroll.paymentDate || new Date()).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
+      }, { dedupeKey: `${payroll.year}-${payroll.month}` });
+    }
     return json(payroll);
   } catch (err: any) {
     if (err instanceof HttpError) throw err;
     return json({ error: err.message }, 400);
   }
+});
+
+/* GET /time-preview?month&year[&employeeId] — overtime pay & unpaid-leave deductions that
+   "Process payroll" will apply (src/server/hr/payrollTime.ts). */
+export const timePreview = handler(async (req) => {
+  await requirePermission(req, 'payroll', 'view');
+  const { month: rawMonth, year: rawYear, employeeId } = query(req);
+  const month = parseMonth(rawMonth);
+  const year = parseYear(rawYear);
+  const employees = await prisma.employee.findMany({
+    where: employeeId ? { id: String(employeeId) } : { status: 'ACTIVE' },
+    select: { id: true, employeeId: true, firstName: true, lastName: true, basicSalary: true, hourlyRate: true, shiftId: true },
+    take: 2000,
+  });
+  const rows = [];
+  for (const emp of employees) {
+    const t = await payrollTimeFor(emp, month, year);
+    if (!t.overtimeHours && !t.unpaidDays && !employeeId) continue;
+    rows.push({ employee: { id: emp.id, employeeId: emp.employeeId, name: `${emp.firstName} ${emp.lastName}`.trim() }, ...t });
+  }
+  return json(rows);
 });

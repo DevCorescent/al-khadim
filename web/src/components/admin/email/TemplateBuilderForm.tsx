@@ -38,7 +38,7 @@ interface TemplateBuilderFormProps {
 }
 
 export default function TemplateBuilderForm({ value, onChange, editorRef, initialDesign, initialHtml, existingMergeTags, version }: TemplateBuilderFormProps) {
-  const { data: identities = [] } = useQuery<any[]>({
+  const { data: identities = [], isLoading: identitiesLoading } = useQuery<any[]>({
     queryKey: ['email-identities'],
     queryFn: () => api.get('/emails/identities').then(r => r.data),
   });
@@ -56,7 +56,7 @@ export default function TemplateBuilderForm({ value, onChange, editorRef, initia
   return (
     <div className="grid xl:grid-cols-3 gap-5">
       <div className="xl:col-span-2 space-y-5 min-w-0">
-        <div className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4">
+        <div data-tour="template-form-details" className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4">
           <div className="grid sm:grid-cols-2 gap-4">
             <div>
               <label className="label">Name *</label>
@@ -89,7 +89,8 @@ export default function TemplateBuilderForm({ value, onChange, editorRef, initia
 
           <div>
             <label className="label">From (module identity) *</label>
-            <select className="input" value={value.module} onChange={e => onChange({ module: e.target.value })}>
+            <select className="input disabled:opacity-60" value={value.module} onChange={e => onChange({ module: e.target.value })} disabled={identitiesLoading}>
+              {identitiesLoading && <option value={value.module}>Loading identities…</option>}
               {identities.map(i => (
                 <option key={i.module} value={i.module}>{i.name} — {i.module}</option>
               ))}
@@ -117,7 +118,7 @@ export default function TemplateBuilderForm({ value, onChange, editorRef, initia
           </div>
         )}
 
-        <div className="bg-white rounded-2xl border border-gray-200 p-4">
+        <div data-tour="template-form-merge-tags" className="bg-white rounded-2xl border border-gray-200 p-4">
           <h3 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">Merge Tags</h3>
           {value.category === 'TRANSACTIONAL' ? (
             <p className="text-xs text-gray-400">
@@ -153,7 +154,7 @@ export default function TemplateBuilderForm({ value, onChange, editorRef, initia
           </div>
         )}
       </div>
-      <div className="xl:col-span-3 min-w-0">
+      <div data-tour="template-form-body" className="xl:col-span-3 min-w-0">
         <label className="label mb-2 block">Body</label>
         <EmailEditor ref={editorRef} initialDesign={initialDesign} initialHtml={initialHtml} mergeTags={editorMergeTags}
           subject={value.subject}

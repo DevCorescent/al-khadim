@@ -2,6 +2,7 @@
 import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { PageSkeleton } from '@/components/ui/Loaders';
 import InvoiceBuilder from '../../_components/InvoiceBuilder';
 
 export default function EditInvoicePage() {
@@ -11,11 +12,7 @@ export default function EditInvoicePage() {
     queryFn: () => api.get(`/invoices/${id}`).then(r => r.data),
   });
 
-  if (isLoading) return (
-    <div className="flex items-center justify-center h-64">
-      <div className="w-8 h-8 border-2 border-primary-200 border-t-primary-500 rounded-full animate-spin"/>
-    </div>
-  );
+  if (isLoading) return <div className="p-4 sm:p-6"><PageSkeleton variant="form" /></div>;
   if (!data) return <p className="p-8 text-red-500">Document not found.</p>;
   return <InvoiceBuilder existing={data} />;
 }

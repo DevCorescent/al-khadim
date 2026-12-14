@@ -22,6 +22,7 @@ import {
 } from './cvParser';
 import { isCvAiEnabled, parseCvWithLlm, type LlmParsedCV } from './cvLlm';
 import { demonymForLocation } from '@/lib/formOptions';
+import { debugLog } from './log';
 
 /** How each field was resolved — logged, and surfaced for debugging. */
 export interface CvParseMeta {
@@ -149,7 +150,7 @@ export async function extractCv(filePath: string): Promise<ExtractedCV> {
   }
 
   const { result, fieldsFromLlm } = mergeCvResults(regex, llm);
-  console.log('[cvExtract] llm improved fields:', fieldsFromLlm.join(', ') || '(none)');
+  debugLog('[cvExtract] llm improved fields:', fieldsFromLlm.join(', ') || '(none)');
 
   return withNationalityGuess({
     ...result,

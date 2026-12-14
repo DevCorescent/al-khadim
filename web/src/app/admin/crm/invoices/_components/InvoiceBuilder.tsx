@@ -4,12 +4,14 @@ import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import api from '@/lib/api';
+import { useCurrency } from '@/lib/useSettings';
 import toast from 'react-hot-toast';
 import MarkPaidModal from './MarkPaidModal';
 import PrintPreview from './PrintPreview';
 import DesignOptionsPanel from './DesignOptionsPanel';
+import { Spinner } from '@/components/ui/Loaders';
 import { formatInvoiceNumber, normalizeDesign } from '@/lib/invoiceDesign';
-import { Plus, Trash2, ChevronDown, Save, Eye, ArrowLeft, Info, RefreshCw, Palette, CheckSquare, ImagePlus, Loader2, LayoutTemplate, BookmarkPlus } from 'lucide-react';
+import { Plus, Trash2, ChevronDown, Save, Eye, ArrowLeft, Info, RefreshCw, Palette, CheckSquare, ImagePlus, LayoutTemplate, BookmarkPlus } from 'lucide-react';
 
 /* ─── Currency data ──────────────────────────────────────────── */
 const CURRENCIES = [
@@ -99,8 +101,8 @@ const LOGO_SHAPES = [
 const WATERMARK_PRESETS = ['','PAID','DRAFT','CONFIDENTIAL','VOID','APPROVED','SAMPLE'];
 
 const PRESET_COLORS = [
-  '#6366f1','#8b5cf6','#ec4899','#ef4444','#f97316','#eab308',
-  '#22c55e','#14b8a6','#0ea5e9','#3b82f6','#1e293b','#374151',
+  '#102638','#081520','#2F4B66','#5F7891','#C3A16A','#8A6D42',
+  '#D2B88C','#E0CEAE','#F7F5F0','#9AACBE','#1B2F45','#5B6878',
 ];
 
 /* ─── types ──────────────────────────────────────────────────── */
@@ -132,7 +134,7 @@ const DOC_LABELS: Record<string,string> = { INVOICE:'Invoice', PROFORMA_INVOICE:
 
 const BLANK: FormState = {
   docType:'INVOICE', clientId:'', subject:'', status:'DRAFT',
-  currency:'USD', dateFormat:'DD/MM/YYYY',
+  currency:'AED', dateFormat:'DD/MM/YYYY',
   issueDate: new Date().toISOString().split('T')[0],
   dueDate:'', validUntil:'',
   fromName:'', fromAddress:'', fromEmail:'', fromPhone:'', fromTaxNo:'', fromRegNo:'',
@@ -146,7 +148,7 @@ const BLANK: FormState = {
   notes:'', description:'',
   items:[{ description:'', qty:1, unit:'', unitPrice:0, total:0 }],
   // Design defaults
-  template:'classic', primaryColor:'#6366f1', accentColor:'#ffffff', fontFamily:'helvetica',
+  template:'classic', primaryColor:'#102638', accentColor:'#ffffff', fontFamily:'helvetica',
   logoText:'', logoUrl:'', logoShape:'rounded', tableStyle:'striped',
   watermark:'', watermarkOpacity:12,
   showHeader:true, showFooter:true, showSignature:false, footerText:'',
@@ -234,7 +236,7 @@ export default function InvoiceBuilder({ existing, defaultType = 'INVOICE', defa
   const init = useCallback((): FormState => {
     if (templateMode) {
       const t = templateMode.template;
-      return t ? applyTemplate({ ...BLANK, items: [] }, t.data || {}) : { ...BLANK, currency: 'AED', taxRate: 5, items: [] };
+      return t ? applyTemplate({ ...BLANK, items: [] }, t.data || {}) : { ...BLANK, taxRate: 5, items: [] };
     }
     if (!existing) return { ...BLANK, docType: defaultType, clientId: defaultClientId };
     return {
@@ -242,7 +244,7 @@ export default function InvoiceBuilder({ existing, defaultType = 'INVOICE', defa
       clientId:      existing.clientId      || '',
       subject:       existing.subject       || '',
       status:        existing.status        || 'DRAFT',
-      currency:      existing.currency      || 'USD',
+      currency:      existing.currency      || BLANK.currency,
       dateFormat:    existing.designOptions?.dateFormat || existing.dateFormat || 'DD/MM/YYYY',
       issueDate:     existing.issueDate     ? existing.issueDate.split('T')[0]   : BLANK.issueDate,
       dueDate:       existing.dueDate       ? existing.dueDate.split('T')[0]     : '',
@@ -305,6 +307,14 @@ export default function InvoiceBuilder({ existing, defaultType = 'INVOICE', defa
   const [form, setForm] = useState<FormState>(init);
   useEffect(() => { setForm(init()); }, [init]);
 
+  // New documents start in the company currency (Settings → General). Only replaces the
+  // built-in default, so a currency picked by the user or set by a template is kept.
+  const companyCurrency = useCurrency();
+  useEffect(() => {
+    if (existing || templateMode?.template) return;
+    setForm(f => (f.currency === BLANK.currency && companyCurrency !== f.currency ? { ...f, currency: companyCurrency } : f));
+  }, [companyCurrency, existing, templateMode?.template]);
+
   const set = (field: keyof FormState) => (e: React.ChangeEvent<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>) =>
     setForm(f => ({ ...f, [field]: e.target.value }));
 
@@ -312,7 +322,7 @@ export default function InvoiceBuilder({ existing, defaultType = 'INVOICE', defa
     setForm(f => ({ ...f, [field]: value }));
 
   const qc = useQueryClient();
-  const { data: templates = [] } = useQuery({
+  const { data: templates = [], isLoading: templatesLoading } = useQuery({
     queryKey: ['invoice-templates'],
     queryFn: () => api.get('/invoice-templates').then(r => r.data as any[]),
   });
@@ -388,17 +398,21 @@ export default function InvoiceBuilder({ existing, defaultType = 'INVOICE', defa
       setLogoUploading(false);
     }
   }
+  const [defaultLogoSaving, setDefaultLogoSaving] = useState(false);
   async function setAsDefault(logoUrl: string | null) {
+    setDefaultLogoSaving(true);
     try {
       await api.put('/invoices/logo', { defaultLogoUrl: logoUrl });
       refetchLogo();
       toast.success(logoUrl ? 'Saved as the default logo for new invoices' : 'Default logo removed');
     } catch (e: any) {
       toast.error(e.response?.data?.error || 'Could not update the default logo');
+    } finally {
+      setDefaultLogoSaving(false);
     }
   }
 
-  const { data: clients = [] } = useQuery({
+  const { data: clients = [], isLoading: clientsLoading } = useQuery({
     queryKey: ['clients-list'],
     queryFn: () => api.get('/clients?limit=200').then(r => r.data.data || []),
   });
@@ -530,15 +544,15 @@ export default function InvoiceBuilder({ existing, defaultType = 'INVOICE', defa
   return (
     <div className="min-h-screen bg-gray-50">
       {/* ── Top bar ── */}
-      <div className="sticky top-0 z-20 bg-white border-b border-gray-100 px-6 py-3 flex items-center justify-between shadow-sm">
-        <div className="flex items-center gap-3">
+      <div className="sticky top-0 z-20 bg-white border-b border-gray-100 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+        <div className="flex items-center gap-3 min-w-0">
           <button onClick={() => router.push(isTemplate ? '/admin/crm/invoices/templates' : '/admin/crm/invoices')}
             className="w-8 h-8 flex items-center justify-center rounded-xl border border-gray-200 hover:bg-gray-50 transition-colors">
             <ArrowLeft size={15} className="text-gray-500"/>
           </button>
           {isTemplate ? (
             <div className="min-w-0">
-              <input value={tplMeta.name} onChange={e => setTplMeta(m => ({ ...m, name: e.target.value }))} maxLength={100}
+              <input data-tour="template-builder-name" value={tplMeta.name} onChange={e => setTplMeta(m => ({ ...m, name: e.target.value }))} maxLength={100}
                 placeholder="Template name" className="text-base font-bold text-gray-900 bg-transparent border-b border-dashed border-gray-300 focus:border-primary-400 outline-none w-64 max-w-full" />
               <input value={tplMeta.description} onChange={e => setTplMeta(m => ({ ...m, description: e.target.value }))} maxLength={500}
                 placeholder="Short description (optional)" className="block text-xs text-gray-500 bg-transparent outline-none w-64 max-w-full mt-0.5" />
@@ -574,41 +588,43 @@ export default function InvoiceBuilder({ existing, defaultType = 'INVOICE', defa
               <input type="checkbox" checked={tplMeta.isDefault} onChange={e => setTplMeta(m => ({ ...m, isDefault: e.target.checked }))} className="accent-primary-500" />
               Default for new documents
             </label>
-            <button onClick={saveTemplateRecord} disabled={saving}
+            <button data-tour="template-builder-save" onClick={saveTemplateRecord} disabled={saving}
               className="flex items-center gap-2 bg-primary-400 hover:bg-primary-500 text-white font-bold text-sm px-4 py-2 rounded-xl disabled:opacity-60 shadow-sm">
-              <Save size={14}/> {saving ? 'Saving…' : templateMode?.template ? 'Save template' : 'Create template'}
+              {saving ? <Spinner size={14} onDark /> : <Save size={14}/>} {saving ? 'Saving…' : templateMode?.template ? 'Save template' : 'Create template'}
             </button>
           </div>
         ) : (
-        <div className="flex items-center gap-2">
-          <div className="relative flex items-center">
-            <LayoutTemplate size={13} className="absolute left-3 text-gray-400 pointer-events-none" />
-            <select value="" onChange={e => { if (e.target.value) applySavedTemplate(e.target.value); }}
+        <div className="flex flex-wrap items-center gap-2">
+          <div data-tour="invoice-builder-use-template" className="relative flex items-center">
+            {templatesLoading
+              ? <span className="absolute left-3 pointer-events-none flex"><Spinner size={13} /></span>
+              : <LayoutTemplate size={13} className="absolute left-3 text-gray-400 pointer-events-none" />}
+            <select value="" onChange={e => { if (e.target.value) applySavedTemplate(e.target.value); }} disabled={templatesLoading}
               title={templateName ? `Started from "${templateName}"` : 'Start from a saved template'}
               className="text-sm border border-gray-200 rounded-xl pl-8 pr-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-400/30 bg-white max-w-[200px]">
-              <option value="">{templateName ? `Template: ${templateName}` : templates.length ? 'Use template…' : 'No templates yet'}</option>
+              <option value="">{templatesLoading ? 'Loading templates…' : templateName ? `Template: ${templateName}` : templates.length ? 'Use template…' : 'No templates yet'}</option>
               {templates.map((t: any) => <option key={t.id} value={t.id}>{t.name}{t.isDefault ? ' (default)' : ''}</option>)}
             </select>
           </div>
-          <button onClick={() => { setTplForm(f => ({ ...f, name: f.name || templateName })); setTplModal(true); }}
+          <button data-tour="invoice-builder-save-as-template" onClick={() => { setTplForm(f => ({ ...f, name: f.name || templateName })); setTplModal(true); }}
             title="Save these settings as a reusable template"
             className="flex items-center gap-1.5 border border-gray-200 bg-white text-gray-700 font-semibold text-sm px-3 py-2 rounded-xl hover:bg-gray-50 transition-colors">
             <BookmarkPlus size={14}/> Save as template
           </button>
-          <select value={form.status} onChange={set('status')}
+          <select data-tour="invoice-builder-status" value={form.status} onChange={set('status')}
             className="text-sm border border-gray-200 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-400/30 bg-white">
             {(form.docType==='QUOTATION'
               ? ['DRAFT','SENT','ACCEPTED','REJECTED','CANCELLED']
-              : ['DRAFT','SENT','PAID','OVERDUE','CANCELLED']
+              : ['DRAFT','SENT', ...(form.status==='PARTIALLY_PAID'?['PARTIALLY_PAID']:[]), 'PAID','OVERDUE','CANCELLED']
             ).map(s=><option key={s}>{s}</option>)}
           </select>
-          <button onClick={()=>save(false)} disabled={saving}
+          <button data-tour="invoice-builder-save" onClick={()=>save(false)} disabled={saving}
             className="flex items-center gap-2 border border-gray-200 bg-white text-gray-700 font-bold text-sm px-4 py-2 rounded-xl hover:bg-gray-50 disabled:opacity-60 transition-colors">
-            <Save size={14}/> Save
+            {saving ? <Spinner size={14}/> : <Save size={14}/>} Save
           </button>
-          <button onClick={()=>save(true)} disabled={saving}
+          <button data-tour="invoice-builder-save-preview" onClick={()=>save(true)} disabled={saving}
             className="flex items-center gap-2 bg-primary-400 hover:bg-primary-500 text-white font-bold text-sm px-4 py-2 rounded-xl disabled:opacity-60 transition-colors shadow-sm">
-            <Eye size={14}/> {saving?'Saving…':'Save & Preview'}
+            {saving ? <Spinner size={14} onDark/> : <Eye size={14}/>} {saving?'Saving…':'Save & Preview'}
           </button>
         </div>
         )}
@@ -642,8 +658,8 @@ export default function InvoiceBuilder({ existing, defaultType = 'INVOICE', defa
               <button type="button" onClick={() => setTplModal(false)} disabled={tplSaving}
                 className="flex-1 border border-gray-200 text-gray-600 font-semibold text-sm py-2.5 rounded-xl hover:bg-gray-50">Cancel</button>
               <button type="submit" disabled={tplSaving || !tplForm.name.trim()}
-                className="flex-1 bg-primary-400 hover:bg-primary-500 text-white font-bold text-sm py-2.5 rounded-xl disabled:opacity-60">
-                {tplSaving ? 'Saving…' : 'Save template'}
+                className="flex-1 inline-flex items-center justify-center gap-2 bg-primary-400 hover:bg-primary-500 text-white font-bold text-sm py-2.5 rounded-xl disabled:opacity-60">
+                {tplSaving && <Spinner size={14} onDark />}{tplSaving ? 'Saving…' : 'Save template'}
               </button>
             </div>
           </form>
@@ -655,7 +671,7 @@ export default function InvoiceBuilder({ existing, defaultType = 'INVOICE', defa
         {/* ── Left: form ── */}
         <div className="xl:col-span-3 space-y-5">
           {/* Section tabs */}
-          <div className="flex gap-1 bg-white border border-gray-100 rounded-2xl p-1 shadow-sm overflow-x-auto">
+          <div data-tour="invoice-builder-tabs" className="flex flex-wrap gap-1 bg-white border border-gray-100 rounded-2xl p-1 shadow-sm">
             {TABS.map(t => (
               <button key={t.key} onClick={()=>setActiveTab(t.key)}
                 className={`flex-1 py-2 px-2 text-xs font-bold rounded-xl transition-colors whitespace-nowrap flex items-center justify-center gap-1 ${activeTab===t.key?'bg-primary-400 text-white shadow-sm':'text-gray-400 hover:text-gray-600'}`}>
@@ -667,14 +683,14 @@ export default function InvoiceBuilder({ existing, defaultType = 'INVOICE', defa
           {/* ── DOCUMENT TAB ── */}
           {activeTab === 'details' && (
             <div className="space-y-4">
-              <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-4">
+              <div data-tour="invoice-builder-document-info" className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-4">
                 <h3 className="text-sm font-bold text-gray-700">Document Info</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {!isTemplate && <div className="sm:col-span-2">
-                    <label className="block text-xs font-bold text-gray-500 mb-1">Client *</label>
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-gray-500 mb-1">Client * {clientsLoading && <Spinner size={11} />}</label>
                     <select value={form.clientId} onChange={set('clientId')}
                       className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary-400/30">
-                      <option value="">Select client…</option>
+                      <option value="">{clientsLoading ? 'Loading clients…' : 'Select client…'}</option>
                       {(clients as any[]).map((c:any)=><option key={c.id} value={c.id}>{c.companyName}</option>)}
                     </select>
                   </div>}
@@ -728,7 +744,7 @@ export default function InvoiceBuilder({ existing, defaultType = 'INVOICE', defa
               </div>
 
               {/* Line items */}
-              <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
+              <div data-tour="invoice-builder-line-items" className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
                 <div className="flex items-center justify-between mb-4">
                   <h3 className="text-sm font-bold text-gray-700">Line Items</h3>
                   <button onClick={addItem}
@@ -737,7 +753,7 @@ export default function InvoiceBuilder({ existing, defaultType = 'INVOICE', defa
                   </button>
                 </div>
 
-                <div className="grid grid-cols-12 gap-2 px-1 mb-1">
+                <div className="hidden sm:grid grid-cols-12 gap-2 px-1 mb-1">
                   {[['Description','col-span-4'],['Qty','col-span-2'],['Unit','col-span-1'],['Unit Price','col-span-2'],['Total','col-span-2'],['','col-span-1']].map(([h,c])=>(
                     <div key={h} className={`${c} text-[10px] font-bold text-gray-400 uppercase tracking-wide`}>{h}</div>
                   ))}
@@ -746,7 +762,7 @@ export default function InvoiceBuilder({ existing, defaultType = 'INVOICE', defa
                 <div className="space-y-2">
                   {form.items.map((item,idx)=>(
                     <div key={idx} className="grid grid-cols-12 gap-2 items-center bg-gray-50 rounded-xl px-2 py-2 group">
-                      <div className="col-span-4">
+                      <div className="col-span-12 sm:col-span-4">
                         <input value={item.description} onChange={e=>updateItem(idx,'description',e.target.value)}
                           placeholder="Item or service description…"
                           className="w-full border border-gray-200 rounded-lg px-2.5 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary-400/40 bg-white"/>
@@ -759,21 +775,21 @@ export default function InvoiceBuilder({ existing, defaultType = 'INVOICE', defa
                           </div>
                         )}
                       </div>
-                      <div className="col-span-2">
-                        <input type="number" min="0" step="0.01" value={item.qty===0?'':item.qty}
+                      <div className="col-span-3 sm:col-span-2">
+                        <input type="number" min="0" step="0.01" value={item.qty===0?'':item.qty} aria-label="Qty"
                           onChange={e=>updateItem(idx,'qty',parseFloat(e.target.value)||0)}
                           className="w-full border border-gray-200 rounded-lg px-2.5 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary-400/40 bg-white text-right"/>
                       </div>
-                      <div className="col-span-1">
-                        <input value={item.unit} onChange={e=>updateItem(idx,'unit',e.target.value)} placeholder="pcs"
+                      <div className="col-span-2 sm:col-span-1">
+                        <input value={item.unit} aria-label="Unit" onChange={e=>updateItem(idx,'unit',e.target.value)} placeholder="pcs"
                           className="w-full border border-gray-200 rounded-lg px-2 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary-400/40 bg-white"/>
                       </div>
-                      <div className="col-span-2">
-                        <input type="number" min="0" step="0.01" value={item.unitPrice===0?'':item.unitPrice}
+                      <div className="col-span-3 sm:col-span-2">
+                        <input type="number" min="0" step="0.01" value={item.unitPrice===0?'':item.unitPrice} aria-label="Unit Price"
                           onChange={e=>updateItem(idx,'unitPrice',parseFloat(e.target.value)||0)}
                           className="w-full border border-gray-200 rounded-lg px-2.5 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary-400/40 bg-white text-right"/>
                       </div>
-                      <div className="col-span-2 text-xs font-bold text-gray-700 text-right pr-1">
+                      <div className="col-span-3 sm:col-span-2 text-xs font-bold text-gray-700 text-right pr-1 truncate tabular-nums">
                         {fmtN((item.qty||0)*(item.unitPrice||0))}
                       </div>
                       <div className="col-span-1 flex justify-center">
@@ -1122,7 +1138,7 @@ export default function InvoiceBuilder({ existing, defaultType = 'INVOICE', defa
                           : <span className="text-[10px] text-gray-400">No logo</span>}
                       </div>
                       <label className={`flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-xl cursor-pointer ${logoUploading ? 'opacity-60 pointer-events-none' : ''} bg-primary-400 text-white hover:bg-primary-500`}>
-                        {logoUploading ? <Loader2 size={13} className="animate-spin" /> : <ImagePlus size={13} />}
+                        {logoUploading ? <Spinner size={13} onDark /> : <ImagePlus size={13} />}
                         {form.logoUrl ? 'Change' : 'Upload logo'}
                         <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden"
                           onChange={e => { const f = e.target.files?.[0]; if (f) uploadLogo(f, !logoSettings?.defaultLogoUrl); e.target.value = ''; }} />
@@ -1132,8 +1148,8 @@ export default function InvoiceBuilder({ existing, defaultType = 'INVOICE', defa
                           className="text-xs font-semibold text-gray-500 hover:text-red-500">Remove from this invoice</button>
                       )}
                       {form.logoUrl && form.logoUrl !== logoSettings?.defaultLogoUrl && (
-                        <button type="button" onClick={() => setAsDefault(form.logoUrl)}
-                          className="text-xs font-semibold text-primary-500 hover:underline">Use for all new invoices</button>
+                        <button type="button" onClick={() => setAsDefault(form.logoUrl)} disabled={defaultLogoSaving}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-500 hover:underline disabled:opacity-60">{defaultLogoSaving && <Spinner size={11} />}Use for all new invoices</button>
                       )}
                       {form.logoUrl && form.logoUrl === logoSettings?.defaultLogoUrl && (
                         <span className="text-[11px] font-semibold text-emerald-600">Default for new invoices</span>
@@ -1233,7 +1249,7 @@ export default function InvoiceBuilder({ existing, defaultType = 'INVOICE', defa
         </div>
 
         {/* ── Right: live preview ── */}
-        <div className="xl:col-span-2">
+        <div data-tour="invoice-builder-preview" className="xl:col-span-2">
           <div className="sticky top-[73px]">
             <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-3 text-center">
               Live Preview{isTemplate && !form.items.some(i => i.description.trim()) ? ' · sample data' : ' · exactly as printed'}

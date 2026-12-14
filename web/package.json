@@ -12,6 +12,9 @@
     "db:generate": "prisma generate",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "prisma db seed",
+    "db:seed:demo": "tsx scripts/seed-demo.ts",
+    "db:seed:demo:clean": "tsx scripts/seed-demo-clean.ts",
+    "admin:set-password": "tsx scripts/set-admin-password.ts",
     "test:server": "node scripts/test-server.mjs",
     "test:api": "tsx --test --test-concurrency=1 \"tests/api/**/*.test.ts\""
   },
@@ -32,6 +35,7 @@
     "bcryptjs": "^2.4.3",
     "clsx": "^2.1.0",
     "date-fns": "^3.4.0",
+    "docx": "^9.0.3",
     "dotenv": "^17.4.2",
     "framer-motion": "^11.0.20",
     "html2canvas": "^1.4.1",

@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { AnimatePresence, motion } from 'framer-motion';
 import { MessageCircle, X, Send, Bot, Maximize2, Minimize2 } from 'lucide-react';
 import ChatMarkdown from '@/components/ChatMarkdown';
+import { Spinner } from '@/components/ui/Loaders';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
 const STORAGE_KEY = 'ak-public-chat-session';
@@ -237,8 +238,8 @@ export default function PublicAIWidget() {
     }
   }, [input, streaming, session]);
 
-  const hidden =
-    pathname.startsWith('/admin') || pathname.startsWith('/candidate') || pathname.startsWith('/company');
+  // Portals and staff pages only — a bare startsWith('/candidate') also hid it on the public /candidates pages.
+  const hidden = /^\/(admin|candidate|company|employee)(\/|$)/.test(pathname);
   if (hidden) return null;
 
   return (
@@ -349,10 +350,13 @@ export default function PublicAIWidget() {
                       {m.content ? (
                         m.role === 'user' ? m.content : <ChatMarkdown content={m.content} />
                       ) : streaming && m.role === 'assistant' && m.id === messages[messages.length - 1]?.id ? (
-                        <span className="inline-flex items-center gap-1 py-0.5">
-                          <span className="w-1.5 h-1.5 rounded-full bg-gray-400 animate-bounce [animation-delay:-0.3s]" />
-                          <span className="w-1.5 h-1.5 rounded-full bg-gray-400 animate-bounce [animation-delay:-0.15s]" />
-                          <span className="w-1.5 h-1.5 rounded-full bg-gray-400 animate-bounce" />
+                        <span role="status" aria-live="polite" className="inline-flex items-center gap-2 py-0.5 text-xs text-gray-500">
+                          <span className="inline-flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-gray-400 animate-bounce [animation-delay:-0.3s]" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-gray-400 animate-bounce [animation-delay:-0.15s]" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-gray-400 animate-bounce" />
+                          </span>
+                          Thinking…
                         </span>
                       ) : null}
 
@@ -430,10 +434,11 @@ export default function PublicAIWidget() {
                   whileTap={{ scale: 0.92 }}
                   onClick={() => sendMessage()}
                   disabled={streaming || !input.trim()}
-                  aria-label="Send message"
+                  aria-label={streaming ? 'Waiting for reply' : 'Send message'}
+                  aria-busy={streaming || undefined}
                   className="w-9 h-9 shrink-0 rounded-full bg-primary-400 text-white flex items-center justify-center disabled:opacity-40 transition-colors hover:bg-primary-500"
                 >
-                  <Send size={15} />
+                  {streaming ? <Spinner size={15} onDark /> : <Send size={15} />}
                 </motion.button>
               </div>
             </div>

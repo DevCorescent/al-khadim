@@ -5,6 +5,8 @@
  */
 import { prisma } from '@/lib/prisma';
 import type { AiTool } from './_registry';
+import { ToolError } from './_registry';
+import { argDate, argDateEnd } from './_util';
 
 /**
  * Ids of candidates with a skill containing `search`, case-insensitively —
@@ -19,8 +21,6 @@ async function candidateIdsWithSkillLike(search: string): Promise<string[]> {
   return rows.map((r) => r.id);
 }
 
-const RECRUITMENT_ROLES = ['SUPER_ADMIN', 'ADMIN', 'RECRUITER', 'HR'];
-const SUMMARY_ROLES = ['SUPER_ADMIN', 'ADMIN', 'RECRUITER', 'HR', 'MANAGER', 'VIEWER'];
 
 const CANDIDATE_STATUSES = ['NEW', 'SCREENING', 'SHORTLISTED', 'INTERVIEW_SCHEDULED', 'INTERVIEWED', 'OFFERED', 'JOINED', 'REJECTED', 'ON_HOLD'];
 const JOB_STATUSES = ['OPEN', 'CLOSED', 'ON_HOLD', 'FILLED'];
@@ -41,7 +41,7 @@ const tools: AiTool[] = [
       },
       additionalProperties: false,
     },
-    allowedRoles: RECRUITMENT_ROLES,
+    permission: { module: 'candidates', action: 'view' }, group: 'ask',
     handler: async (args) => {
       const where: any = {};
       if (args.status) where.status = args.status;
@@ -79,7 +79,7 @@ const tools: AiTool[] = [
     name: 'getCandidatePipelineSummary',
     description: 'Get a count of candidates grouped by their current recruitment pipeline status.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
-    allowedRoles: SUMMARY_ROLES,
+    permission: { module: 'candidates', action: 'view' }, group: 'report',
     handler: async () => {
       const groups = await prisma.candidate.groupBy({ by: ['status'], _count: { _all: true } });
       const total = groups.reduce((s, g) => s + g._count._all, 0);
@@ -102,7 +102,7 @@ const tools: AiTool[] = [
       },
       additionalProperties: false,
     },
-    allowedRoles: RECRUITMENT_ROLES,
+    permission: { module: 'jobs', action: 'view' }, group: 'ask',
     handler: async (args) => {
       const where: any = {};
       if (args.status) where.status = args.status;
@@ -131,7 +131,7 @@ const tools: AiTool[] = [
     name: 'getJobFillRateReport',
     description: 'Get an aggregate fill-rate report across all job orders, grouped by status (positions vs. filled).',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
-    allowedRoles: SUMMARY_ROLES,
+    permission: { module: 'jobs', action: 'view' }, group: 'report',
     handler: async () => {
       const jobs = await prisma.job.findMany({ select: { status: true, positionsCount: true, filledCount: true } });
       const byStatus = JOB_STATUSES.map((status) => {
@@ -165,17 +165,19 @@ const tools: AiTool[] = [
       },
       additionalProperties: false,
     },
-    allowedRoles: RECRUITMENT_ROLES,
+    permission: { module: 'interviews', action: 'view' }, group: 'ask',
     handler: async (args) => {
-      const from = args.fromDate ? new Date(args.fromDate) : new Date();
-      const to = args.toDate ? new Date(args.toDate) : new Date(from.getTime() + 30 * 24 * 60 * 60 * 1000);
+      const from = argDate(args.fromDate, 'fromDate') || new Date();
+      const to = argDateEnd(args.toDate, 'toDate') || new Date(from.getTime() + 30 * 24 * 60 * 60 * 1000);
+      if (from > to) throw new ToolError('fromDate is after toDate');
       const take = Math.min(args.limit || MAX_ROWS, MAX_ROWS);
+      const where = { scheduledAt: { gte: from, lte: to }, status: { notIn: ['CANCELLED'] } };
       const [rows, total] = await Promise.all([
         prisma.interview.findMany({
-          where: { scheduledAt: { gte: from, lte: to } }, take, orderBy: { scheduledAt: 'asc' },
-          include: { candidate: { select: { firstName: true, lastName: true } }, job: { select: { title: true } } },
+          where, take, orderBy: { scheduledAt: 'asc' },
+          select: { scheduledAt: true, mode: true, status: true, candidate: { select: { firstName: true, lastName: true } }, job: { select: { title: true } } },
         }),
-        prisma.interview.count({ where: { scheduledAt: { gte: from, lte: to } } }),
+        prisma.interview.count({ where }),
       ]);
       const table = {
         columns: [
@@ -184,7 +186,7 @@ const tools: AiTool[] = [
         ],
         rows: rows.map((i) => ({
           candidate: `${i.candidate.firstName} ${i.candidate.lastName}`, job: i.job.title,
-          scheduledAt: i.scheduledAt.toISOString(), mode: i.mode, status: i.status,
+          scheduledAt: i.scheduledAt.toLocaleString('en-GB', { timeZone: 'Asia/Dubai', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }), mode: i.mode, status: i.status,
         })),
       };
       const cappedNote = total > take ? ` (showing ${take} of ${total})` : '';
@@ -195,7 +197,7 @@ const tools: AiTool[] = [
     name: 'getInterviewOutcomesReport',
     description: 'Get a count of interviews grouped by status, plus the average rating given.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
-    allowedRoles: SUMMARY_ROLES,
+    permission: { module: 'interviews', action: 'view' }, group: 'report',
     handler: async () => {
       const groups = await prisma.interview.groupBy({ by: ['status'], _count: { _all: true } });
       const ratingAgg = await prisma.interview.aggregate({ _avg: { rating: true }, where: { rating: { not: null } } });

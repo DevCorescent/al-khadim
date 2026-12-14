@@ -20,6 +20,7 @@
  * assistant is deliberately not enough to turn it on.
  */
 import { getClient } from './aiClient';
+import { debugLog } from './log';
 
 /** Models that support Structured Outputs (`response_format: json_schema`). */
 const JSON_SCHEMA_MODELS = ['gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini'];
@@ -327,7 +328,7 @@ export async function parseCvWithLlm(text: string): Promise<LlmParsedCV | null> 
       return null;
     }
     const parsed = normalise(JSON.parse(stripFence(content)));
-    console.log(
+    debugLog(
       `[cvLlm] ${usedModel} (${mode}) parsed in ${Date.now() - started}ms`,
       { tokens: res.usage?.total_tokens, name: `${parsed.firstName ?? ''} ${parsed.lastName ?? ''}`.trim(), skills: parsed.skills.length, languages: parsed.languages.length },
     );

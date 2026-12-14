@@ -5,6 +5,7 @@ import { useCandidateAuth, candidateApi } from '@/lib/candidateAuth';
 import toast from 'react-hot-toast';
 import { FileText, Upload, CheckCircle2, XCircle, Clock, Download } from 'lucide-react';
 import { saveResponseAsFile } from '@/lib/fileDownload';
+import { Spinner } from '@/components/ui/Loaders';
 
 const STATUS_STYLE: Record<string, { label: string; color: string; icon: any }> = {
   REQUESTED: { label: 'Upload needed', color: 'bg-amber-100 text-amber-700', icon: Clock },
@@ -17,6 +18,7 @@ export default function CandidateDocumentRequests() {
   const { accessToken } = useCandidateAuth();
   const qc = useQueryClient();
   const [uploadingId, setUploadingId] = useState<string | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const fileInputs = useRef<Record<string, HTMLInputElement | null>>({});
 
   const { data: requests, isLoading } = useQuery({
@@ -44,9 +46,12 @@ export default function CandidateDocumentRequests() {
   });
 
   function download(id: string, title: string) {
+    if (downloadingId) return;
+    setDownloadingId(id);
     candidateApi(accessToken!).get(`/api/candidate-auth/me/document-requests/${id}/download`, { responseType: 'blob' })
       .then((res) => saveResponseAsFile(res, title))
-      .catch(() => toast.error('Download failed'));
+      .catch(() => toast.error('Download failed'))
+      .finally(() => setDownloadingId(null));
   }
 
   if (isLoading || !requests || requests.length === 0) return null;
@@ -79,9 +84,10 @@ export default function CandidateDocumentRequests() {
                     <button
                       onClick={() => fileInputs.current[r.id]?.click()}
                       disabled={uploadingId === r.id}
+                      aria-busy={uploadingId === r.id || undefined}
                       className="flex items-center gap-1.5 text-xs font-bold bg-primary-400 text-white px-3 py-1.5 rounded-lg hover:bg-primary-500 disabled:opacity-50"
                     >
-                      <Upload size={12} /> {uploadingId === r.id ? 'Uploading…' : canUpload && r.status === 'REJECTED' ? 'Re-upload' : 'Upload'}
+                      {uploadingId === r.id ? <Spinner size={12} onDark /> : <Upload size={12} />} {uploadingId === r.id ? 'Uploading…' : canUpload && r.status === 'REJECTED' ? 'Re-upload' : 'Upload'}
                     </button>
                     <input
                       ref={(el) => { fileInputs.current[r.id] = el; }}
@@ -91,8 +97,9 @@ export default function CandidateDocumentRequests() {
                   </>
                 )}
                 {['UPLOADED', 'VERIFIED'].includes(r.status) && (
-                  <button onClick={() => download(r.id, r.title)} className="flex items-center gap-1.5 text-xs font-semibold text-gray-500 border border-gray-200 px-3 py-1.5 rounded-lg hover:bg-gray-50">
-                    <Download size={12} /> View my upload
+                  <button onClick={() => download(r.id, r.title)} disabled={downloadingId === r.id}
+                    className="flex items-center gap-1.5 text-xs font-semibold text-gray-500 border border-gray-200 px-3 py-1.5 rounded-lg hover:bg-gray-50 disabled:opacity-60">
+                    {downloadingId === r.id ? <Spinner size={12} /> : <Download size={12} />} View my upload
                   </button>
                 )}
               </div>

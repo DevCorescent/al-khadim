@@ -1,9 +1,10 @@
 'use client';
 import { useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import Link from 'next/link';
 import api from '@/lib/api';
+import { PageSkeleton, Spinner } from '@/components/ui/Loaders';
 import DataTable from '@/components/admin/DataTable';
 import Modal from '@/components/admin/Modal';
 import toast from 'react-hot-toast';
@@ -47,8 +48,9 @@ export default function AccountDetailPage() {
   const [txnModal, setTxnModal] = useState(false);
   const [editModal, setEditModal] = useState(false);
 
-  const { data: account, isLoading } = useQuery({
+  const { data: account, isLoading, isPlaceholderData } = useQuery({
     queryKey: ['bank-account', id, page],
+    placeholderData: keepPreviousData,
     queryFn: () => api.get(`/bank-accounts/${id}?page=${page}&limit=${limit}`).then(r => r.data),
   });
 
@@ -101,11 +103,11 @@ export default function AccountDetailPage() {
   }
 
   const columns = [
-    { key: 'date', label: 'Date', render: (v: string) => new Date(v).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) },
-    { key: 'type', label: 'Type', render: (v: string) => <span className={`badge ${TXN_COLORS[v] || 'bg-gray-100 text-gray-600'}`}>{v.replace(/_/g, ' ')}</span> },
-    { key: 'description', label: 'Description', render: (v: string) => v || <span className="text-gray-300">—</span> },
+    { key: 'date', label: 'Date', nowrap: true, render: (v: string) => new Date(v).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) },
+    { key: 'type', label: 'Type', nowrap: true, render: (v: string) => <span className={`badge ${TXN_COLORS[v] || 'bg-gray-100 text-gray-600'}`}>{v.replace(/_/g, ' ')}</span> },
+    { key: 'description', label: 'Description', primary: true, render: (v: string) => v || <span className="text-gray-300">—</span> },
     {
-      key: 'related', label: 'Related',
+      key: 'related', label: 'Related', hideBelow: 'lg',
       exportValue: (row: any) => relatedLabel(row)?.text || '',
       render: (_: any, row: any) => {
         const rel = relatedLabel(row);
@@ -116,7 +118,7 @@ export default function AccountDetailPage() {
       },
     },
     {
-      key: 'amount', label: 'Amount',
+      key: 'amount', label: 'Amount', nowrap: true, align: 'right',
       exportValue: (row: any) => row.amount,
       render: (v: number) => (
         <span className={`font-semibold ${v < 0 ? 'text-red-500' : 'text-green-600'}`}>
@@ -126,11 +128,7 @@ export default function AccountDetailPage() {
     },
   ];
 
-  if (isLoading) return (
-    <div className="flex items-center justify-center h-64">
-      <div className="w-8 h-8 border-2 border-primary-200 border-t-primary-500 rounded-full animate-spin" />
-    </div>
-  );
+  if (isLoading) return <PageSkeleton variant="detail" />;
   if (!account) return <p className="p-8 text-red-500">Account not found.</p>;
 
   const meta = TYPE_META[account.type] || TYPE_META.BANK;
@@ -150,7 +148,7 @@ export default function AccountDetailPage() {
         <h2 className="text-lg font-bold text-gray-900">Account Details</h2>
       </div>
 
-      <div className="bg-white rounded-xl border border-gray-100 p-6">
+      <div data-tour="account-detail-card" className="bg-white rounded-xl border border-gray-100 p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-xl bg-gray-50 flex items-center justify-center shrink-0">
@@ -173,6 +171,7 @@ export default function AccountDetailPage() {
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <button
+              data-tour="account-edit"
               onClick={() => setEditModal(true)}
               className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 border border-gray-200 bg-white px-3 py-2 rounded-xl hover:bg-gray-50"
             >
@@ -180,11 +179,12 @@ export default function AccountDetailPage() {
             </button>
             <button
               onClick={() => { if (confirm(`Delete account "${account.name}"? This cannot be undone.`)) deleteAccount.mutate(); }}
-              className="flex items-center gap-1.5 text-xs font-semibold text-red-500 border border-red-200 bg-white px-3 py-2 rounded-xl hover:bg-red-50"
+              disabled={deleteAccount.isPending}
+              className="flex items-center gap-1.5 text-xs font-semibold text-red-500 border border-red-200 bg-white px-3 py-2 rounded-xl hover:bg-red-50 disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              <Trash2 size={13} /> Delete Account
+              {deleteAccount.isPending ? <Spinner size={13} /> : <Trash2 size={13} />} {deleteAccount.isPending ? 'Deleting…' : 'Delete Account'}
             </button>
-            <button onClick={() => setTxnModal(true)} className="btn-primary text-sm py-2 px-4">
+            <button data-tour="account-record-transaction" onClick={() => setTxnModal(true)} className="btn-primary text-sm py-2 px-4">
               <Plus size={14} /> Record Transaction
             </button>
           </div>
@@ -206,11 +206,12 @@ export default function AccountDetailPage() {
         limit={limit}
         onPageChange={setPage}
         exportFilename={`${account.name}-transactions`}
+        isFetching={isPlaceholderData}
       />
 
       {/* Record Transaction Modal */}
       <Modal isOpen={txnModal} onClose={() => setTxnModal(false)} title="Record Transaction">
-        <form onSubmit={handleTxnSubmit} className="space-y-4">
+        <form data-tour="account-transaction-form" onSubmit={handleTxnSubmit} className="space-y-4">
           <div>
             <label className="label">Type</label>
             <select name="type" className="input" defaultValue="DEPOSIT">
@@ -234,7 +235,7 @@ export default function AccountDetailPage() {
           <div className="flex justify-end gap-3 pt-2">
             <button type="button" onClick={() => setTxnModal(false)} className="px-4 py-2 border border-gray-200 rounded-lg text-sm">Cancel</button>
             <button type="submit" disabled={recordTxn.isPending} className="btn-primary text-sm py-2">
-              {recordTxn.isPending ? 'Saving...' : 'Record'}
+              {recordTxn.isPending ? <><Spinner size={14} onDark /> Saving...</> : 'Record'}
             </button>
           </div>
         </form>
@@ -254,7 +255,7 @@ export default function AccountDetailPage() {
           <div className="flex justify-end gap-3 pt-2">
             <button type="button" onClick={() => setEditModal(false)} className="px-4 py-2 border border-gray-200 rounded-lg text-sm">Cancel</button>
             <button type="submit" disabled={updateAccount.isPending} className="btn-primary text-sm py-2">
-              {updateAccount.isPending ? 'Saving...' : 'Save'}
+              {updateAccount.isPending ? <><Spinner size={14} onDark /> Saving...</> : 'Save'}
             </button>
           </div>
         </form>

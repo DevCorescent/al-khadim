@@ -118,7 +118,7 @@ export function Divider({ p }: ElProps) {
   const lineStyle: React.CSSProperties = p.style === 'gradient'
     ? { height: w, background: `linear-gradient(90deg, transparent, ${clr(p.color) || 'rgb(var(--hp-gold))'}, transparent)` }
     : p.style === 'flag'
-      ? { height: Math.max(3, w), background: 'linear-gradient(90deg,#C8102E 0 18%,#00732F 18% 45%,#fff 45% 72%,#000 72%)', borderRadius: 4 }
+      ? { height: Math.max(3, w), background: 'linear-gradient(90deg,#8A6D42,#C3A16A 25%,#E0CEAE 50%,#C3A16A 75%,#8A6D42)', borderRadius: 4 }
       : { borderTop: `${w}px ${p.style === 'double' ? 'double' : p.style || 'solid'} ${c}`, ...(p.style === 'double' ? { borderTopWidth: Math.max(3, w * 3) } : {}) };
   const line = <div style={{ flex: 1, ...lineStyle }} />;
   const mid = p.label || p.icon || p.style === 'ornament';
@@ -192,7 +192,7 @@ export function QuoteEl({ p }: ElProps) {
   if (p.style === 'card') return <figure className="pb-card pb-card-shadow" style={{ margin: 0, textAlign: center ? 'center' : 'left' }}><span style={{ color: 'var(--pb-gold)', fontSize: 48, lineHeight: 0.6, fontFamily: 'Georgia, serif' }}>“</span>{q}{person}</figure>;
   return (
     <figure style={{ margin: 0, textAlign: center ? 'center' : 'left' }}>
-      <svg width="44" height="34" viewBox="0 0 44 34" style={{ color: 'var(--pb-gold)', marginBottom: 14, display: center ? 'inline-block' : 'block' }} fill="currentColor"><path d="M0 34V20C0 8.6 6 1.9 17.6 0l1.8 4.6C12.5 6.6 9.6 10.4 9.4 16H18v18H0zm25.6 0V20C25.6 8.6 31.6 1.9 43.2 0L45 4.6c-6.9 2-9.8 5.8-10 11.4h8.6v18H25.6z" /></svg>
+      <svg width="44" height="34" viewBox="0 0 44 34" style={{ color: 'var(--pb-gold-text)', marginBottom: 14, display: center ? 'inline-block' : 'block' }} fill="currentColor"><path d="M0 34V20C0 8.6 6 1.9 17.6 0l1.8 4.6C12.5 6.6 9.6 10.4 9.4 16H18v18H0zm25.6 0V20C25.6 8.6 31.6 1.9 43.2 0L45 4.6c-6.9 2-9.8 5.8-10 11.4h8.6v18H25.6z" /></svg>
       {q}{person}
     </figure>
   );

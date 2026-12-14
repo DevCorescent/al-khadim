@@ -81,7 +81,7 @@ const EmailEditor = forwardRef<EmailEditorHandle, EmailEditorComponentProps>(fun
   return (
     <div className="w-full">
       <div className="flex flex-wrap items-center gap-2 justify-between mb-3">
-        <div className="flex p-0.5 rounded-lg bg-gray-100">
+        <div data-tour="email-editor-mode" className="flex p-0.5 rounded-lg bg-gray-100">
           <button type="button" onClick={() => setMode('visual')}
             className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-md transition ${mode === 'visual' ? 'bg-white shadow-sm text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}>
             <LayoutTemplate size={13} /> Visual builder

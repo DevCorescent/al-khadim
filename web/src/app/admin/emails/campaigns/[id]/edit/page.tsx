@@ -3,14 +3,16 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { useCan } from '@/lib/auth';
 import toast from 'react-hot-toast';
 import { ArrowLeft, Send, Clock, FlaskConical } from 'lucide-react';
 import { EmailEditorHandle } from '@/components/admin/email/EmailEditor';
 import CampaignBuilderForm, { CampaignFormValue } from '@/components/admin/email/CampaignBuilderForm';
+import { PageSkeleton, Spinner } from '@/components/ui/Loaders';
 
 const EMPTY: CampaignFormValue = {
   name: '', subject: '', module: 'system',
-  targetMode: 'FILTER', recipientType: 'CANDIDATES', filters: {},
+  targetMode: 'FILTER', recipientType: 'CANDIDATES', filters: {}, audiences: [{ type: 'CANDIDATES', filters: {} }],
   scheduleMode: 'now', sendAt: '',
 };
 
@@ -19,6 +21,9 @@ export default function EditCampaignPage() {
   const params = useParams();
   const qc = useQueryClient();
   const id = params.id as string;
+  const can = useCan();
+  const canSend = can('emails', 'send');
+  const canSave = can('emails', 'edit');
   const editorRef = useRef<EmailEditorHandle>(null);
 
   const [value, setValue] = useState<CampaignFormValue>(EMPTY);
@@ -45,7 +50,9 @@ export default function EditCampaignPage() {
       module: campaign.module || 'system',
       targetMode: campaign.targetMode || 'FILTER',
       recipientType: campaign.recipientType || 'CANDIDATES',
-      filters: campaign.filters || {},
+      filters: campaign.filters?.audiences ? {} : (campaign.filters || {}),
+      audiences: campaign.filters?.audiences
+        || (campaign.targetMode === 'FILTER' ? [{ type: campaign.recipientType || 'CANDIDATES', filters: campaign.filters || {} }] : [{ type: 'CANDIDATES', filters: {} }]),
       groupId: campaign.groupId || undefined,
       customRecipients: campaign.customRecipients || undefined,
       scheduleMode: 'now',
@@ -71,10 +78,9 @@ export default function EditCampaignPage() {
         design,
         module: value.module,
         targetMode: value.targetMode,
-        recipientType: value.recipientType,
-        filters: value.filters,
-        groupId: value.groupId,
-        customRecipients: value.customRecipients,
+        ...(value.targetMode === 'FILTER'
+          ? { audiences: value.audiences?.length ? value.audiences : [{ type: value.recipientType || 'CANDIDATES', filters: value.filters || {} }] }
+          : { groupId: value.groupId, customRecipients: value.customRecipients }),
       });
     },
     onSuccess: () => { toast.success('Draft saved'); invalidate(); },
@@ -119,8 +125,10 @@ export default function EditCampaignPage() {
   }
 
   if (isLoading || !hydrated) {
-    return <div className="p-10 text-center text-gray-400 text-sm">Loading…</div>;
+    return <PageSkeleton variant="form" />;
   }
+
+  const busy = save.isPending || sendNow.isPending || schedule.isPending;
 
   return (
     <div>
@@ -137,30 +145,31 @@ export default function EditCampaignPage() {
       <CampaignBuilderForm value={value} onChange={patch => setValue(v => ({ ...v, ...patch }))}
         editorRef={editorRef} initialDesign={initialDesign} initialHtml={initialHtml} />
 
-      <div className="bg-white rounded-2xl border border-gray-200 p-5 mt-5 space-y-4">
+      <div data-tour="campaign-edit-actions" className="bg-white rounded-2xl border border-gray-200 p-5 mt-5 space-y-4">
         <h3 className="text-xs font-bold text-gray-400 uppercase tracking-wider">Actions</h3>
 
         <div className="flex flex-wrap items-center gap-2">
           <input type="email" className="input text-sm w-64" placeholder="test@example.com" value={testEmail}
             onChange={e => setTestEmail(e.target.value)} />
-          <button onClick={() => testEmail && sendTest.mutate()} disabled={!testEmail || sendTest.isPending}
-            className="text-sm font-semibold px-3.5 py-2 rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 flex items-center gap-1.5 disabled:opacity-50">
-            <FlaskConical size={13} /> {sendTest.isPending ? 'Sending…' : 'Send Test'}
-          </button>
+          {canSend && <button data-tour="campaign-edit-send-test" onClick={() => testEmail && sendTest.mutate()} disabled={!testEmail || sendTest.isPending}
+            className="text-sm font-semibold px-3.5 py-2 rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed">
+            {sendTest.isPending ? <Spinner size={13} /> : <FlaskConical size={13} />} {sendTest.isPending ? 'Sending…' : 'Send Test'}
+          </button>}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-gray-100">
-          <button onClick={submitSave} disabled={save.isPending}
-            className="text-sm font-semibold px-4 py-2.5 rounded-xl border border-gray-200 text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+          {canSave ? <button data-tour="campaign-edit-save-draft" onClick={submitSave} disabled={busy}
+            className="text-sm font-semibold px-4 py-2.5 rounded-xl border border-gray-200 text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2">
+            {save.isPending && <Spinner size={13} />}
             {save.isPending ? 'Saving…' : 'Save Draft'}
-          </button>
-          <button onClick={submitSend} disabled={sendNow.isPending || schedule.isPending}
-            className="btn-primary text-sm py-2.5 px-5 flex items-center gap-2 disabled:opacity-60">
-            {value.scheduleMode === 'schedule' ? <Clock size={14} /> : <Send size={14} />}
+          </button> : <span />}
+          {canSend && <button data-tour="campaign-edit-send" onClick={submitSend} disabled={busy}
+            className="btn-primary text-sm py-2.5 px-5 flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed">
+            {sendNow.isPending || schedule.isPending ? <Spinner size={14} onDark /> : value.scheduleMode === 'schedule' ? <Clock size={14} /> : <Send size={14} />}
             {value.scheduleMode === 'schedule'
               ? (schedule.isPending ? 'Scheduling…' : 'Schedule Campaign')
               : (sendNow.isPending ? 'Sending…' : 'Send Now')}
-          </button>
+          </button>}
         </div>
       </div>
     </div>

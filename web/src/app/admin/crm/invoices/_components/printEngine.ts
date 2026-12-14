@@ -464,7 +464,7 @@ function assetSrc(path?: string | null): string {
   return `${origin}/${String(path).replace(/^\/+/, '').replace(/"/g, '')}`;
 }
 
-function docTitle(inv: PrintInvoice, d: InvoiceDesignOptions): string {
+export function docTitle(inv: PrintInvoice, d: InvoiceDesignOptions): string {
   if (d.docTitle) return d.docTitle;
   if (inv.docType === 'QUOTATION') return 'QUOTATION';
   if (inv.docType === 'PROFORMA_INVOICE') return 'PROFORMA INVOICE';
@@ -708,7 +708,7 @@ function watermarkOverlay(inv: PrintInvoice): string {
 
 // ─── Main export ─────────────────────────────────────────────────────────────
 export function buildPrintHTML(inv: PrintInvoice): string {
-  const pc   = inv.primaryColor  || '#6366f1';
+  const pc   = inv.primaryColor  || '#102638';
   const ac   = inv.accentColor   || '#ffffff';
   const font = FONT_STACK[inv.fontFamily || 'helvetica'] || FONT_STACK.helvetica;
   const tmpl = inv.template || 'classic';

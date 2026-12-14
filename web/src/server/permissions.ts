@@ -12,9 +12,9 @@
 import type { NextRequest } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import type { User } from '@/generated/prisma/client';
-import { requireStaff } from './auth';
+import { requireStaff, invalidateStaffCache } from './auth';
 import { HttpError } from './http';
-import { MODULES, ROLE_PRESETS, allPermissions, type Permissions } from '@/lib/permissionMatrix';
+import { MODULES, ROLE_PRESETS, allPermissions, grantLabel, permissionsMissing, type Permissions } from '@/lib/permissionMatrix';
 
 // The module/action matrix and role presets live in src/lib/permissionMatrix.ts so the
 // Roles & Permissions page and the admin nav use exactly the same data.
@@ -28,13 +28,40 @@ function isPermissions(value: unknown): value is Permissions {
     && Object.values(value as object).every((v) => Array.isArray(v));
 }
 
+// ── Custom role cache ───────────────────────────────────────────────────────
+// Permission checks used to look the custom role up in the database on every single
+// check (global search and the dashboard make 11–13 checks per request). Roles change
+// rarely, so their permissions are cached by name for ROLE_TTL_MS; roles.controller and
+// users.controller call `invalidatePermissionCache()` after every change.
+const ROLE_TTL_MS = 60_000;
+// Shared across route bundles via globalThis (see the staff cache in ../auth.ts).
+const globalForRoles = globalThis as unknown as { __akRoleCache?: Map<string, { at: number; perms: Promise<Permissions | null> }> };
+const roleCache = globalForRoles.__akRoleCache ?? (globalForRoles.__akRoleCache = new Map());
+
+function customRolePermissions(name: string): Promise<Permissions | null> {
+  const now = Date.now();
+  const hit = roleCache.get(name);
+  if (hit && now - hit.at < ROLE_TTL_MS) return hit.perms;
+  const perms = prisma.customRole.findUnique({ where: { name }, select: { permissions: true } })
+    .then(role => (role && isPermissions(role.permissions) ? role.permissions : null));
+  roleCache.set(name, { at: now, perms });
+  perms.catch(() => roleCache.delete(name));
+  return perms;
+}
+
+/** Forget cached custom-role permissions and staff users (call after role/user changes). */
+export function invalidatePermissionCache() {
+  roleCache.clear();
+  invalidateStaffCache();
+}
+
 /** Effective permissions for a staff user (see precedence at the top of the file). */
 export async function effectivePermissions(user: Pick<User, 'role' | 'customRole' | 'permissions'>): Promise<Permissions> {
   if (user.role === 'SUPER_ADMIN') return all();
   if (isPermissions(user.permissions) && Object.keys(user.permissions).length) return user.permissions;
   if (user.customRole) {
-    const role = await prisma.customRole.findUnique({ where: { name: user.customRole } });
-    if (role && isPermissions(role.permissions)) return role.permissions;
+    const perms = await customRolePermissions(user.customRole);
+    if (perms) return perms;
   }
   return ROLE_PRESETS[user.role] || {};
 }
@@ -65,4 +92,21 @@ export async function requirePermission(
     if (await hasPermission(user, m, a)) return user;
   }
   throw new HttpError(403, 'Insufficient permissions');
+}
+
+/**
+ * Anti-escalation guard: a non-SUPER_ADMIN may only hand out (or manage someone who
+ * holds) permissions they have themselves. Throws 403 naming what is missing.
+ */
+export async function assertCanGrant(
+  me: Pick<User, 'role' | 'customRole' | 'permissions'>,
+  target: Permissions,
+  what = 'grant',
+) {
+  if (me.role === 'SUPER_ADMIN') return;
+  const missing = permissionsMissing(target, await effectivePermissions(me));
+  if (missing.length) {
+    const list = missing.slice(0, 4).map(grantLabel).join(', ');
+    throw new HttpError(403, `You can't ${what} access you don't have yourself (${list}${missing.length > 4 ? ` +${missing.length - 4} more` : ''}).`);
+  }
 }

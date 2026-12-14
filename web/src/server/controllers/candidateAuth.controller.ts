@@ -16,8 +16,19 @@ import { normalizeEmail, redeemTicket } from '../utils/otp';
 import { pagination, pickFields } from '../validate';
 import { type ChangeSet, discardStagedFiles, notifyAdminsOfRequest } from '../utils/profileChanges';
 import { withLocalCopy } from '../storage';
+import { consumeRefreshToken, issueRefreshToken, newSessionId, revokeAllSessions, revokeCurrentSession } from '../sessions';
 
-const limiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20 });
+const limiter = rateLimit({ name: 'candidate-auth', windowMs: 15 * 60 * 1000, max: 20 });
+/** Public sign-up with CV upload: 10 per IP per hour. */
+const registerLimiter = rateLimit({
+  name: 'candidate-register', windowMs: 60 * 60 * 1000, max: 10,
+  message: 'Too many registration attempts from your network. Please try again in an hour.',
+});
+/** Public CV parsing is CPU-heavy: 20 per IP per 15 minutes. */
+const parseCvLimiter = rateLimit({
+  name: 'candidate-parse-cv', windowMs: 15 * 60 * 1000, max: 20,
+  message: 'Too many CV uploads from your network. Please wait a few minutes and try again.',
+});
 
 /** Text fields a candidate may submit when registering (src/app/candidate/register/page.tsx). */
 const REGISTRATION_TEXT_FIELDS = [
@@ -34,22 +45,23 @@ const PROFILE_TEXT_FIELDS = [
 const toList = (v: any): string[] =>
   (Array.isArray(v) ? v : String(v).split(',')).map((s: any) => String(s).trim()).filter(Boolean);
 
-function generateTokens(candidateId: string) {
+/** Access + refresh token for a new session (one refresh_tokens row per login — src/server/sessions.ts). */
+async function generateTokens(req: NextRequest, candidateId: string, rotate?: { familyId: string; replaces: string | null }) {
+  const sid = newSessionId();
   const access = jwt.sign(
-    { candidateId, type: 'candidate' },
+    { candidateId, type: 'candidate', sid },
     process.env.JWT_SECRET!,
     { expiresIn: '15m' },
   );
-  const refresh = jwt.sign(
-    { candidateId, type: 'candidate' },
-    process.env.JWT_REFRESH_SECRET!,
-    { expiresIn: '30d' },
-  );
+  const { refreshToken: refresh } = await issueRefreshToken({
+    type: 'candidate', principalId: candidateId, payload: { candidateId, type: 'candidate' }, expiresIn: '30d', req, sessionId: sid, ...rotate,
+  });
   return { access, refresh };
 }
 
 /* ── Parse CV (public – no auth needed) ── */
 export const parseCv = handler(async (req) => {
+  parseCvLimiter(req);
   const { file } = await parseUpload(req, ['cv']);
   if (!file) return json({ error: 'No CV file uploaded' }, 400);
   try {
@@ -63,6 +75,7 @@ export const parseCv = handler(async (req) => {
 
 /* ── Register (public) ── */
 export const register = handler(async (req) => {
+  registerLimiter(req);
   const { body: reqBody, files } = await parseUpload(req, ['cv', 'photo']);
   try {
     const { password, skills, languages, experience, parsedData, emailVerificationTicket } = reqBody;
@@ -140,10 +153,10 @@ export const login = handler(async (req) => {
     const valid = await bcrypt.compare(password, account.password);
     if (!valid) return json({ error: 'Invalid credentials' }, 401);
 
-    const { access, refresh } = generateTokens(account.candidateId);
+    const { access, refresh } = await generateTokens(req, account.candidateId);
     await prisma.candidateAccount.update({
       where: { id: account.id },
-      data: { refreshToken: refresh, lastLogin: new Date() },
+      data: { lastLogin: new Date() },
     });
 
     return json({
@@ -188,6 +201,7 @@ export const resetPassword = handler(async (req) => {
       prisma.candidateAccount.update({ where: { id: account.id }, data: { password: hashedPassword, refreshToken: null } }),
       prisma.otpCode.update({ where: { id: otp.id }, data: { ticketUsedAt: new Date() } }),
     ]);
+    await revokeAllSessions('candidate', account.candidateId, 'password_reset');
 
     return json({ message: 'Password updated. You can now log in.' });
   } catch (err: any) {
@@ -207,15 +221,14 @@ export const refresh = handler(async (req) => {
     const account = await prisma.candidateAccount.findUnique({
       where: { candidateId: decoded.candidateId },
     });
-    if (!account || account.refreshToken !== refreshToken || !account.isActive) {
+    if (!account || !account.isActive) {
       return json({ error: 'Invalid refresh token' }, 401);
     }
+    const session = await consumeRefreshToken('candidate', account.candidateId, String(refreshToken), account.refreshToken);
+    if (!session) return json({ error: 'Invalid refresh token' }, 401);
+    if (session.legacy) await prisma.candidateAccount.update({ where: { id: account.id }, data: { refreshToken: null } });
 
-    const { access, refresh } = generateTokens(decoded.candidateId);
-    await prisma.candidateAccount.update({
-      where: { id: account.id },
-      data: { refreshToken: refresh },
-    });
+    const { access, refresh } = await generateTokens(req, account.candidateId, session);
     return json({ accessToken: access, refreshToken: refresh });
   } catch {
     return json({ error: 'Invalid refresh token' }, 401);
@@ -505,6 +518,7 @@ export const changePassword = handler(async (req) => {
       where: { id: candidateAccount.id },
       data: { password: hashed, refreshToken: null },
     });
+    await revokeAllSessions('candidate', candidateAccount.candidateId, 'password_changed');
     return json({ message: 'Password changed successfully' });
   } catch {
     return json({ error: 'Server error' }, 500);
@@ -514,9 +528,11 @@ export const changePassword = handler(async (req) => {
 /* ── Logout ── */
 export const logout = handler(async (req) => {
   const { candidateAccount } = await requireCandidate(req);
-  await prisma.candidateAccount.update({
-    where: { id: candidateAccount.id },
-    data: { refreshToken: null },
-  });
+  const b = await body(req).catch(() => ({}));
+  // Ends this session only; other devices stay signed in.
+  const found = await revokeCurrentSession(req, 'candidate', candidateAccount.candidateId, b?.refreshToken);
+  if (!found && candidateAccount.refreshToken) {
+    await prisma.candidateAccount.update({ where: { id: candidateAccount.id }, data: { refreshToken: null } });
+  }
   return json({ message: 'Logged out' });
 });

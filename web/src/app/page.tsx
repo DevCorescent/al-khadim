@@ -1,8 +1,11 @@
 import type { Metadata } from 'next';
 import { cache } from 'react';
 import HomeRenderer from '@/components/homepage/HomeRenderer';
+import JsonLd from '@/components/seo/JsonLd';
 import { getWebsiteContent } from '@/server/siteContent';
-import { mediaUrl } from '@/lib/mediaUrl';
+import { pageMetadata } from '@/server/seo/metadata';
+import { getSeoSettings } from '@/server/seo/settings';
+import { faqLd, organizationLd, websiteLd } from '@/server/seo/jsonld';
 
 // Content is edited live from the Website Builder, so always render from the database.
 export const dynamic = 'force-dynamic';
@@ -12,17 +15,26 @@ const load = cache(getWebsiteContent);
 export async function generateMetadata({ searchParams }: { searchParams: Record<string, string> }): Promise<Metadata> {
   const { homepage } = await load();
   const { seo } = homepage;
-  const image = mediaUrl(seo.ogImage);
-  return {
+  return pageMetadata({
     title: seo.title,
+    absoluteTitle: true,
     description: seo.description,
     keywords: seo.keywords,
-    openGraph: { title: seo.title, description: seo.description, type: 'website', ...(image ? { images: [image] } : {}) },
-    ...(searchParams?.preview === '1' ? { robots: { index: false, follow: false } } : {}),
-  };
+    image: seo.ogImage,
+    path: '/',
+    noindex: searchParams?.preview === '1',
+  });
 }
 
 export default async function HomePage({ searchParams }: { searchParams: Record<string, string> }) {
-  const content = await load();
-  return <HomeRenderer initial={content} preview={searchParams?.preview === '1'} />;
+  const [content, seo] = await Promise.all([load(), getSeoSettings()]);
+  const faqs = content.homepage.sections
+    .filter(s => s.type === 'faq' && s.enabled && Array.isArray(s.items))
+    .flatMap(s => s.items as { question: string; answer: string }[]);
+  return (
+    <>
+      <JsonLd data={[organizationLd(seo), websiteLd(seo), faqs.length ? faqLd(faqs) : null]} />
+      <HomeRenderer initial={content} preview={searchParams?.preview === '1'} />
+    </>
+  );
 }

@@ -116,7 +116,7 @@ describe('clients', () => {
     assert.equal(cleared.data.hsnSac, null);
   });
 
-  test('regression: detail pendingRevenue counts SENT + OVERDUE invoices', async () => {
+  test('regression: detail revenue uses issued invoices and open balances (same basis as financials)', async () => {
     for (const [status, price] of [['SENT', 100], ['OVERDUE', 50], ['PAID', 25], ['DRAFT', 5]] as const) {
       const r = await api('POST', '/invoices', { clientId, status, taxRate: 0, items: [{ description: status, qty: 1, unitPrice: price }] }, { token });
       expectStatus(r, 201);
@@ -124,10 +124,21 @@ describe('clients', () => {
     const res = await api('GET', `/clients/${clientId}/detail`, undefined, { token });
     expectStatus(res, 200);
     const rev = res.data.analytics.revenue;
-    assert.equal(rev.totalRevenue, 180);
+    // DRAFT is not issued: billed = 100 + 50 + 25; PAID-on-create records a 25 payment.
+    assert.equal(rev.totalRevenue, 175);
     assert.equal(rev.paidRevenue, 25);
     assert.equal(rev.pendingRevenue, 150);
     assert.equal(rev.overdueRevenue, 50);
+    assert.equal(rev.totalRevenue, res.data.financials.billed);
+    assert.equal(rev.paidRevenue, res.data.financials.paid);
+    assert.equal(rev.pendingRevenue, res.data.financials.outstanding);
+    assert.equal(rev.overdueRevenue, res.data.financials.overdue);
+    // A part payment moves money from pending to paid (PARTIALLY_PAID was ignored before).
+    const sent = res.data.invoices.find((i: any) => i.status === 'SENT');
+    expectStatus(await api('POST', `/invoices/${sent.id}/payments`, { amount: 40, date: new Date().toISOString().slice(0, 10), method: 'CASH' }, { token }), 201);
+    const after = (await api('GET', `/clients/${clientId}/detail`, undefined, { token })).data.analytics.revenue;
+    assert.equal(after.paidRevenue, 65);
+    assert.equal(after.pendingRevenue, 110);
     assert.equal(res.data.client.id, clientId);
     assert.equal(res.data.invoices.length, 4);
     assert.equal(res.data.revenueByMonth.length, 12);

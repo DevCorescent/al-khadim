@@ -1,8 +1,10 @@
 'use client';
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, keepPreviousData } from '@tanstack/react-query';
+import { StatSkeleton } from '@/components/ui/Loaders';
 import { useRouter } from 'next/navigation';
 import api from '@/lib/api';
+import { useCan } from '@/lib/auth';
 import { useSettings } from '@/lib/useSettings';
 import {
   Plus, Search, Receipt, CheckCircle2, Clock, Hash, Eye, Pencil,
@@ -10,7 +12,7 @@ import {
 import DataTable from '@/components/admin/DataTable';
 import { CATEGORY_LABELS, EXPENSE_CATEGORIES, EXPENSE_STATUSES, STATUS_COLORS, STATUS_LABELS } from './_components/constants';
 
-function KpiCard({ label, value, icon: Icon, color = '#6366f1' }: any) {
+function KpiCard({ label, value, icon: Icon, color = '#102638' }: any) {
   return (
     <div className="bg-white rounded-2xl border border-gray-100 p-4 shadow-sm">
       <div className="w-9 h-9 rounded-xl flex items-center justify-center mb-3" style={{ background: color + '18' }}>
@@ -23,6 +25,7 @@ function KpiCard({ label, value, icon: Icon, color = '#6366f1' }: any) {
 }
 
 export default function ExpensesListPage() {
+  const can = useCan();
   const router = useRouter();
   const { fmtCurrency } = useSettings();
 
@@ -44,11 +47,12 @@ export default function ExpensesListPage() {
     return p.toString();
   };
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isPlaceholderData } = useQuery({
     queryKey: ['expenses', category, status, dateFrom, dateTo, search, page],
+    placeholderData: keepPreviousData,
     queryFn: () => api.get(`/expenses?${buildParams()}`).then(r => r.data),
   });
-  const { data: stats } = useQuery({
+  const { data: stats, isLoading: statsLoading } = useQuery({
     queryKey: ['expense-stats', new Date().getFullYear()],
     queryFn: () => api.get(`/expenses/stats?year=${new Date().getFullYear()}`).then(r => r.data),
   });
@@ -58,7 +62,7 @@ export default function ExpensesListPage() {
 
   const columns = [
     {
-      key: 'expenseNo', label: 'Expense No',
+      key: 'expenseNo', label: 'Expense No', nowrap: true,
       render: (v: string, row: any) => (
         <button onClick={() => router.push(`/admin/finance/expenses/${row.id}`)}
           className="font-mono text-xs font-bold text-primary-600 hover:underline">
@@ -67,57 +71,59 @@ export default function ExpensesListPage() {
       ),
     },
     {
-      key: 'category', label: 'Category',
+      key: 'category', label: 'Category', hideBelow: 'lg',
       render: (v: string) => <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">{CATEGORY_LABELS[v] || v}</span>,
       exportValue: (row: any) => CATEGORY_LABELS[row.category] || row.category,
     },
-    { key: 'vendor', label: 'Vendor', render: (v: string) => v || '—' },
+    { key: 'vendor', label: 'Vendor', hideBelow: 'xl', render: (v: string) => v || '—' },
     {
-      key: 'description', label: 'Description', className: 'max-w-[220px] truncate',
-      render: (v: string) => <span className="truncate block max-w-[220px]" title={v}>{v}</span>,
+      key: 'description', label: 'Description', primary: true,
+      render: (v: string) => <span className="truncate block" title={v}>{v}</span>,
     },
     {
-      key: 'totalAmount', label: 'Amount',
+      key: 'totalAmount', label: 'Amount', nowrap: true, align: 'right',
       render: (v: number) => <span className="font-bold text-gray-800">{fmtCurrency(v)}</span>,
     },
     {
-      key: 'status', label: 'Status',
+      key: 'status', label: 'Status', nowrap: true,
       render: (v: string) => <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${STATUS_COLORS[v] || 'bg-gray-100 text-gray-500'}`}>{STATUS_LABELS[v] || v}</span>,
       exportValue: (row: any) => STATUS_LABELS[row.status] || row.status,
     },
     {
-      key: 'date', label: 'Date',
+      key: 'date', label: 'Date', hideBelow: 'lg', nowrap: true,
       render: (v: string) => v ? new Date(v).toLocaleDateString('en-GB') : '—',
     },
   ];
 
   return (
-    <div className="p-5 min-h-screen bg-gray-50">
+    <div className="p-5 min-h-screen">
       {/* Header */}
       <div className="flex items-center justify-between mb-5">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Expenses</h1>
           <p className="text-xs text-gray-400 mt-0.5">Track and manage business expenses</p>
         </div>
-        <button onClick={() => router.push('/admin/finance/expenses/new')}
+        {can('finance', 'create') && <button data-tour="expense-new" onClick={() => router.push('/admin/finance/expenses/new')}
           className="flex items-center gap-2 bg-primary-400 hover:bg-primary-500 text-white font-bold text-sm px-4 py-2.5 rounded-xl shadow-sm transition-colors">
           <Plus size={15} /> New Expense
-        </button>
+        </button>}
       </div>
 
       {/* KPI cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
-        <KpiCard label="Total Expenses" value={fmtCurrency(stats?.total ?? 0)} icon={Receipt} color="#6366f1" />
-        <KpiCard label="Paid"           value={fmtCurrency(stats?.paid ?? 0)}  icon={CheckCircle2} color="#10b981" />
-        <KpiCard label="Pending"        value={fmtCurrency(stats?.pending ?? 0)} icon={Clock}      color="#f59e0b" />
-        <KpiCard label="Count"          value={stats?.count ?? 0}              icon={Hash}          color="#3b82f6" />
+      {statsLoading ? <div data-tour="expenses-kpis" className="mb-5"><StatSkeleton className="sm:grid-cols-4" /></div> : (
+      <div data-tour="expenses-kpis" className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+        <KpiCard label="Total Expenses" value={fmtCurrency(stats?.total ?? 0)} icon={Receipt} color="#102638" />
+        <KpiCard label="Paid"           value={fmtCurrency(stats?.paid ?? 0)}  icon={CheckCircle2} color="#1F8A57" />
+        <KpiCard label="Pending"        value={fmtCurrency(stats?.pending ?? 0)} icon={Clock}      color="#C3A16A" />
+        <KpiCard label="Count"          value={stats?.count ?? 0}              icon={Hash}          color="#5F7891" />
       </div>
+      )}
 
       {/* Filters */}
-      <div className="flex flex-wrap gap-3 mb-4">
+      <div data-tour="expenses-filters" className="flex flex-wrap gap-3 mb-4">
         <div className="relative flex-1 min-w-[200px] max-w-sm">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} placeholder="Search by vendor, description…"
+          <input data-tour="expenses-search" value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} placeholder="Search by vendor, description…"
             className="w-full pl-9 pr-4 py-2 text-sm border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-400/30 bg-white" />
         </div>
         <select value={category} onChange={e => { setCategory(e.target.value); setPage(1); }}
@@ -144,6 +150,7 @@ export default function ExpensesListPage() {
         page={page}
         limit={limit}
         isLoading={isLoading}
+        isFetching={isPlaceholderData}
         onPageChange={setPage}
         exportFilename="expenses"
         actions={(row) => (

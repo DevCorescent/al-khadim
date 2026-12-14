@@ -1,7 +1,8 @@
 'use client';
 import { useState } from 'react';
 import toast from 'react-hot-toast';
-import { ChevronDown, ImagePlus, Loader2, RotateCcw } from 'lucide-react';
+import { ChevronDown, ImagePlus, RotateCcw } from 'lucide-react';
+import { Spinner } from '@/components/ui/Loaders';
 import api from '@/lib/api';
 import {
   COLUMN_KEYS, DEFAULT_DESIGN, DEFAULT_LABELS, LABEL_KEYS, formatInvoiceNumber, normalizeDesign,
@@ -186,7 +187,7 @@ export default function DesignOptionsPanel({ value, onChange, letterhead, curren
               {d.stampUrl ? <img src={`/${d.stampUrl}`} alt="Stamp" className="max-h-[72px] max-w-[120px] object-contain" /> : <span className="text-[10px] text-gray-400">No stamp</span>}
             </div>
             <label className={`flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-xl cursor-pointer bg-primary-400 text-white hover:bg-primary-500 ${uploading ? 'opacity-60 pointer-events-none' : ''}`}>
-              {uploading ? <Loader2 size={13} className="animate-spin" /> : <ImagePlus size={13} />}
+              {uploading ? <Spinner size={13} onDark /> : <ImagePlus size={13} />}
               {d.stampUrl ? 'Change' : 'Upload stamp'}
               <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden"
                 onChange={e => { const f = e.target.files?.[0]; if (f) uploadStamp(f); e.target.value = ''; }} />

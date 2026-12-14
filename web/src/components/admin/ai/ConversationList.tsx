@@ -4,6 +4,7 @@ import { MessageSquarePlus, Trash2, MessageSquare } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '@/lib/api';
 import { ConversationListResponse, ConversationSummary } from './types';
+import { Skeleton, Spinner } from '@/components/ui/Loaders';
 
 interface ConversationListProps {
   onSelect: (id: string) => void;
@@ -56,7 +57,17 @@ export default function ConversationList({ onSelect, onNew }: ConversationListPr
 
       <div className="flex-1 overflow-y-auto px-2 pb-3">
         {isLoading ? (
-          <p className="text-xs text-gray-400 text-center py-6">Loading conversations…</p>
+          <ul className="space-y-1" role="status" aria-label="Loading conversations">
+            {Array.from({ length: 6 }, (_, i) => (
+              <li key={i} className="flex items-center gap-2 rounded-xl px-2.5 py-2.5">
+                <Skeleton className="w-3.5 h-3.5 rounded shrink-0" />
+                <span className="flex-1 min-w-0 space-y-1.5">
+                  <Skeleton className="h-3" style={{ width: `${55 + ((i * 17) % 35)}%` }} />
+                  <Skeleton className="h-2 w-14" />
+                </span>
+              </li>
+            ))}
+          </ul>
         ) : conversations.length === 0 ? (
           <p className="text-xs text-gray-400 text-center py-6 px-4">
             No conversations yet. Start a new chat to ask about your platform data.
@@ -80,12 +91,15 @@ export default function ConversationList({ onSelect, onNew }: ConversationListPr
                   </button>
                   <button
                     onClick={() => {
+                      if (remove.isPending) return;
                       if (confirm('Delete this conversation?')) remove.mutate(c.id);
                     }}
-                    className="shrink-0 w-6 h-6 flex items-center justify-center rounded-lg text-gray-300 hover:text-red-500 hover:bg-red-50 opacity-0 group-hover:opacity-100 transition-all"
+                    disabled={remove.isPending}
+                    className={`shrink-0 w-6 h-6 flex items-center justify-center rounded-lg text-gray-300 hover:text-red-500 hover:bg-red-50 transition-all disabled:cursor-wait ${
+                      remove.isPending && remove.variables === c.id ? 'opacity-100' : 'sm:opacity-0 sm:group-hover:opacity-100'}`}
                     title="Delete conversation"
                   >
-                    <Trash2 size={12} />
+                    {remove.isPending && remove.variables === c.id ? <Spinner size={12} label="Deleting" /> : <Trash2 size={12} />}
                   </button>
                 </div>
               </li>

@@ -4,6 +4,7 @@ import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { PageSkeleton, Spinner } from '@/components/ui/Loaders';
 import toast from 'react-hot-toast';
 import {
   ArrowLeft, Send, Eye, Download, Star, XCircle, Calendar, Ban,
@@ -79,7 +80,7 @@ export default function ProfileShareDetailPage() {
     onError: (e: any) => toast.error(e.response?.data?.error || 'Failed to resend'),
   });
 
-  if (isLoading) return <div className="p-8 text-center text-gray-400">Loading…</div>;
+  if (isLoading) return <div className="w-full p-4 sm:p-6"><PageSkeleton variant="detail" /></div>;
   if (!share) return <div className="p-8 text-center text-red-500">Share not found</div>;
 
   const s = share as any;
@@ -104,28 +105,29 @@ export default function ProfileShareDetailPage() {
         <span className={`text-xs font-bold px-3 py-1 rounded-full shrink-0 ${STATUS_COLORS[s.status] || 'bg-gray-100 text-gray-600'}`}>{s.status?.replace(/_/g, ' ')}</span>
       </div>
 
-      <div className="flex gap-2 mb-6">
+      <div data-tour="share-actions" className="flex gap-2 mb-6">
         <Link href={`/admin/candidates/${s.candidate?.id}`} className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 border border-gray-200 rounded-xl px-3 py-1.5 hover:bg-gray-50">
           <User size={12} /> View Candidate
         </Link>
         {s.status !== 'WITHDRAWN' && (
           <>
             {s.job && (
-              <button onClick={() => setScheduleOpen(true)}
+              <button data-tour="share-schedule-interview" onClick={() => setScheduleOpen(true)}
                 className="flex items-center gap-1.5 text-xs font-semibold text-white bg-indigo-500 rounded-xl px-3 py-1.5 hover:bg-indigo-600">
                 <CalendarPlus size={12} /> {latestInterview ? 'Reschedule Interview' : 'Schedule Interview'}
               </button>
             )}
             <button
+              data-tour="share-send-reminder"
               onClick={() => setConfirming('remind')}
               disabled={resendMutation.isPending}
               title="Emails the company a reminder with the link to this profile, e.g. if they missed or lost the first email. Nothing else changes."
               className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 border border-gray-200 rounded-xl px-3 py-1.5 hover:bg-gray-50 disabled:opacity-50">
-              <RotateCcw size={12} /> {resendMutation.isPending ? 'Sending…' : 'Send reminder'}
+              {resendMutation.isPending ? <Spinner size={12} /> : <RotateCcw size={12} />} {resendMutation.isPending ? 'Sending…' : 'Send reminder'}
             </button>
-            <button onClick={() => setConfirming('withdraw')} disabled={withdrawMutation.isPending}
-              className="flex items-center gap-1.5 text-xs font-semibold text-red-500 border border-red-200 rounded-xl px-3 py-1.5 hover:bg-red-50">
-              <Ban size={12} /> Withdraw
+            <button data-tour="share-withdraw" onClick={() => setConfirming('withdraw')} disabled={withdrawMutation.isPending}
+              className="flex items-center gap-1.5 text-xs font-semibold text-red-500 border border-red-200 rounded-xl px-3 py-1.5 hover:bg-red-50 disabled:opacity-50">
+              {withdrawMutation.isPending ? <Spinner size={12} /> : <Ban size={12} />} Withdraw
             </button>
           </>
         )}
@@ -181,7 +183,7 @@ export default function ProfileShareDetailPage() {
       )}
 
       {latestInterview && (
-        <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 mb-6">
+        <div data-tour="share-interview" className="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 mb-6">
           <p className="text-sm font-bold text-indigo-900 mb-2">Interview Scheduled</p>
           <div className="flex flex-wrap gap-4 text-sm text-indigo-800">
             <span className="flex items-center gap-1.5"><Calendar size={13} /> {new Date(latestInterview.scheduledAt).toLocaleString('en-AE', { dateStyle: 'medium', timeStyle: 'short' })}</span>
@@ -240,7 +242,7 @@ export default function ProfileShareDetailPage() {
 
         {/* Right: timeline */}
         <div className="lg:col-span-2">
-          <div className="bg-white rounded-2xl border border-gray-200 p-5">
+          <div data-tour="share-timeline" className="bg-white rounded-2xl border border-gray-200 p-5">
             <h3 className="text-sm font-bold text-gray-900 mb-4">Tracking Timeline</h3>
             <div className="space-y-0">
               {(s.events || []).map((e: any, i: number) => {

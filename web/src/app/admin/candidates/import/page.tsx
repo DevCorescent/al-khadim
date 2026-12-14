@@ -4,11 +4,12 @@ import { useRouter } from 'next/navigation';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
 import {
-  Upload, FileText, CheckCircle, AlertCircle, Loader2,
+  Upload, FileText, CheckCircle, AlertCircle,
   User, Mail, Phone, MapPin, Briefcase, Globe, Link2,
   Star, BookOpen, ChevronRight, ArrowLeft, Eye, EyeOff,
   RefreshCw, Plus, X, Save,
 } from 'lucide-react';
+import { Spinner } from '@/components/ui/Loaders';
 
 /* ── Helpers ── */
 function Field({ label, icon: Icon, value, onChange, multiline = false, placeholder = '', type = 'text' }: any) {
@@ -200,17 +201,19 @@ export default function AdminImportCVPage() {
 
         {/* Drop zone */}
         <div
+          data-tour="cv-import-dropzone"
           onDragOver={e => { e.preventDefault(); setDragging(true); }}
           onDragLeave={() => setDragging(false)}
           onDrop={onDrop}
-          onClick={() => fileRef.current?.click()}
-          className={`border-2 border-dashed rounded-2xl py-14 flex flex-col items-center justify-center cursor-pointer transition-all ${
+          onClick={() => { if (!parsing) fileRef.current?.click(); }}
+          aria-busy={parsing || undefined}
+          className={`border-2 border-dashed rounded-2xl py-14 flex flex-col items-center justify-center transition-all ${parsing ? 'cursor-wait' : 'cursor-pointer'} ${
             dragging ? 'border-primary-400 bg-primary-50' : 'border-gray-200 hover:border-primary-300 hover:bg-gray-50'
           }`}
         >
           {parsing ? (
             <>
-              <Loader2 size={32} className="text-primary-400 animate-spin mb-3" />
+              <Spinner size={32} className="mb-3" />
               <p className="text-sm font-semibold text-gray-600">Parsing CV…</p>
               <p className="text-xs text-gray-400 mt-1">Extracting name, email, skills and more</p>
             </>
@@ -239,7 +242,7 @@ export default function AdminImportCVPage() {
         </div>
 
         <div className="mt-6 text-center">
-          <button onClick={skipToManual} className="text-sm text-gray-400 hover:text-primary-500 underline-offset-2 hover:underline">
+          <button data-tour="cv-import-skip" onClick={skipToManual} className="text-sm text-gray-400 hover:text-primary-500 underline-offset-2 hover:underline">
             Skip — I&apos;ll enter the candidate&apos;s details manually →
           </button>
         </div>
@@ -272,7 +275,7 @@ export default function AdminImportCVPage() {
         </div>
       )}
 
-      <div className="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden">
+      <div data-tour="cv-import-review" className="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden">
         {/* Header */}
         <div className="px-6 py-5 border-b border-gray-100 bg-gray-50">
           <h2 className="font-bold text-gray-900">Review Candidate Profile</h2>
@@ -349,19 +352,21 @@ export default function AdminImportCVPage() {
           </div>
           <div className="flex gap-2">
             <button
+              data-tour="cv-import-save-draft"
               onClick={() => handleSave(false)}
               disabled={saving}
               className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-white hover:border-gray-400 transition-all disabled:opacity-50"
             >
-              {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+              {saving ? <Spinner size={14} /> : <Save size={14} />}
               Save as Draft
             </button>
             <button
+              data-tour="cv-import-save-public"
               onClick={() => handleSave(true)}
               disabled={saving}
               className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary-400 text-white text-sm font-bold hover:bg-primary-500 transition-all disabled:opacity-50 shadow-sm shadow-primary-400/30"
             >
-              {saving ? <Loader2 size={14} className="animate-spin" /> : <Eye size={14} />}
+              {saving ? <Spinner size={14} onDark /> : <Eye size={14} />}
               Save & Make Public
             </button>
           </div>

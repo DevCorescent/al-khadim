@@ -5,6 +5,7 @@ import axios from 'axios';
 import toast from 'react-hot-toast';
 import { useClientAuth } from '@/lib/clientAuth';
 import { Lock, ArrowRight, Building2 } from 'lucide-react';
+import { InlineLoader, Spinner } from '@/components/ui/Loaders';
 
 const API = process.env.NEXT_PUBLIC_API_URL || '';
 
@@ -45,7 +46,7 @@ export default function AcceptInvitePage() {
   }
 
   if (loading) {
-    return <div className="min-h-screen flex items-center justify-center"><div className="w-6 h-6 border-2 border-primary-400 border-t-transparent rounded-full animate-spin" /></div>;
+    return <div className="min-h-screen flex items-center justify-center bg-gray-50"><InlineLoader label="Checking your invite…" /></div>;
   }
 
   if (error) {
@@ -87,7 +88,7 @@ export default function AcceptInvitePage() {
             </div>
           </div>
           <button type="submit" disabled={submitting} className="w-full btn-primary justify-center py-3 rounded-xl text-sm disabled:opacity-60">
-            {submitting ? 'Setting up…' : <>Get Started <ArrowRight size={15} /></>}
+            {submitting ? <><Spinner size={14} onDark /> Setting up…</> : <>Get Started <ArrowRight size={15} /></>}
           </button>
         </form>
       </div>

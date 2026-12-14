@@ -23,7 +23,15 @@ export async function createClient(token: string, name = 'Client') {
 export async function purgeClient(clientId: string) {
   if (!clientId) return;
   const invoices = await prisma.invoice.findMany({ where: { clientId }, select: { id: true } });
-  await prisma.accountTransaction.deleteMany({ where: { relatedInvoiceId: { in: invoices.map((i) => i.id) } } });
+  const ids = invoices.map((i) => i.id);
+  await prisma.accountTransaction.deleteMany({ where: { relatedInvoiceId: { in: ids } } });
+  // Payments are ON DELETE RESTRICT; remove them (and credit notes) with their journal entries first.
+  const payments = await prisma.invoicePayment.findMany({ where: { invoiceId: { in: ids } }, select: { id: true } });
+  const credits = await prisma.creditNote.findMany({ where: { invoiceId: { in: ids } }, select: { id: true } });
+  const sources = [...ids, ...payments.map((p) => p.id), ...credits.map((c) => c.id)];
+  if (sources.length) await prisma.journalEntry.deleteMany({ where: { sourceId: { in: sources } } });
+  await prisma.invoicePayment.deleteMany({ where: { invoiceId: { in: ids } } });
+  await prisma.creditNote.deleteMany({ where: { invoiceId: { in: ids } } });
   await prisma.invoice.deleteMany({ where: { clientId } });
   await prisma.activity.deleteMany({ where: { clientId } });
   await prisma.deal.deleteMany({ where: { clientId } });

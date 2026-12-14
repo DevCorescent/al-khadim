@@ -3,6 +3,7 @@ import { useState, Suspense } from 'react';
 import Link from 'next/link';
 import { useCandidateAuth, candidateApi } from '@/lib/candidateAuth';
 import { useQuery } from '@tanstack/react-query';
+import { JobListSkeleton } from '../find-jobs/_components/jobs';
 import { Briefcase, MapPin, Clock, Star, CheckCircle, XCircle, Calendar, AlertCircle, ArrowRight, Search } from 'lucide-react';
 
 const STATUS_INFO: Record<string, { label: string; color: string; bg: string; icon: any; desc: string }> = {
@@ -70,9 +71,7 @@ export default function CandidateJobsPage() {
         </div>
       </div>
 
-      {isLoading && (
-        <div className="text-center py-12 text-gray-400 text-sm">Loading applications…</div>
-      )}
+      {isLoading && <JobListSkeleton count={3} />}
 
       {!isLoading && filtered.length === 0 && (
         <div className="text-center py-16">

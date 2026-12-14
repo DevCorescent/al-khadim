@@ -11,7 +11,7 @@ const DEFAULTS: Record<string, any> = {
   general: {
     companyName:    'Al Khadim LLC',
     companyEmail:   'info@alkhadim.ae',
-    companyPhone:   '+971 4 XXX XXXX',
+    companyPhone:   '',
     companyAddress: 'Dubai, United Arab Emirates',
     currency:       'AED',
     currencySymbol: 'د.إ',
@@ -90,7 +90,7 @@ const DEFAULTS: Record<string, any> = {
     logoText:   'Al Khadim',
     tagline:    'Empowering Careers, Elevating Business',
     description:'Premier HR & recruitment consultancy across the UAE since 2017.',
-    phone:      '+971 4 XXX XXXX',
+    phone:      '',
     email:      'info@alkhadim.ae',
     address:    'Dubai, United Arab Emirates',
     copyright:  '© 2024 Al Khadim LLC. All rights reserved.',
@@ -211,7 +211,11 @@ export const getSection = handler<{ key: string }>(async (_req, { params }) => {
 
 /* ── Admin: update one section ── */
 export const updateSection = handler<{ key: string }>(async (req, { params }) => {
-  const user = await requirePermission(req, 'site_editor', 'edit');
+  // General settings (company name, currency…) live under Settings → General, so
+  // settings.edit is enough there; every other section needs site_editor.edit.
+  const user = params.key === 'general'
+    ? await requirePermission(req, 'site_editor', 'edit', ['settings', 'edit'])
+    : await requirePermission(req, 'site_editor', 'edit');
   if (!isKnownKey(params.key)) return json({ error: 'Unknown config section' }, 404);
   let value = await body(req);
   if (!value || typeof value !== 'object' || Array.isArray(value)) {

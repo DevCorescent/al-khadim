@@ -2,6 +2,8 @@
 import { useState } from 'react';
 import axios from 'axios';
 import toast from 'react-hot-toast';
+import { Spinner } from '@/components/ui/Loaders';
+import { trackEvent } from '@/lib/analytics/client';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
 
@@ -32,6 +34,7 @@ export default function ContactForm() {
     try {
       await axios.post(`${API_URL}/api/enquiries/public`, payload);
       toast.success('Message sent! We will get back to you shortly.');
+      trackEvent('contact_submitted');
       formEl.reset();
     } catch (err: any) {
       toast.error(err.response?.data?.error || 'Could not send your message. Please try again.');
@@ -69,7 +72,7 @@ export default function ContactForm() {
         <textarea name="message" rows={4} className="input resize-none" placeholder="How can we help you?" />
       </div>
       <button type="submit" disabled={loading} className="btn-primary w-full justify-center py-3 disabled:opacity-60">
-        {loading ? 'Sending...' : 'Send Message →'}
+        {loading ? <><Spinner size={14} onDark /> Sending...</> : 'Send Message →'}
       </button>
     </form>
   );

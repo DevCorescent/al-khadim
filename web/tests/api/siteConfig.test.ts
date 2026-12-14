@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { TAG, adminAuth, api, expectStatus, fetchRaw, samplePdf, samplePng, staffWithRole } from './_client';
 import { StaffUser, staffUsers, staffWithCustomRole } from './_rbacRecruitment';
 
-const SECTIONS = ['general', 'theme', 'navbar', 'hero', 'sections', 'footer'];
+// 'homepage' (page builder layout) is a public section since the website revamp.
+const SECTIONS = ['general', 'theme', 'navbar', 'hero', 'sections', 'footer', 'homepage'];
 
 describe('site-config', () => {
   let token: string;
@@ -135,6 +136,19 @@ describe('site-config RBAC', () => {
     for (const token of [staff.users.VIEWER.token, staff.users.MANAGER.token, siteViewer.token]) {
       expectStatus(await api('PUT', '/site-config/theme', theme, { token }), 403);
       expectStatus(await api('POST', '/site-config/upload/image', fd, { token }), 403);
+    }
+  });
+
+  test('general also accepts settings edit; other sections still need site_editor edit', async () => {
+    const settingsOnly = await staffWithCustomRole({ settings: ['view', 'edit'] });
+    try {
+      // An invalid body gets past the permission check (400) without writing anything.
+      expectStatus(await api('PUT', '/site-config/general', [], { token: settingsOnly.token }), 400);
+      expectStatus(await api('PUT', '/site-config/theme', [], { token: settingsOnly.token }), 403);
+      expectStatus(await api('PUT', '/site-config/general', [], { token: staff.users.VIEWER.token }), 403);
+      expectStatus(await api('PUT', '/site-config/general', [], { token: siteEditor.token }), 400);
+    } finally {
+      await settingsOnly.cleanup();
     }
   });
 

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import api from '@/lib/api';
+import { Spinner } from '@/components/ui/Loaders';
 import toast from 'react-hot-toast';
 import { ArrowLeft, Save } from 'lucide-react';
 import { useSettings } from '@/lib/useSettings';
@@ -115,14 +116,14 @@ export default function ExpenseForm({ existing }: { existing?: any }) {
             <p className="text-xs text-gray-400">{existing ? `Editing ${existing.expenseNo}` : 'Record a new business expense'}</p>
           </div>
         </div>
-        <button onClick={save} disabled={saving}
+        <button data-tour="expense-form-save-top" onClick={save} disabled={saving}
           className="flex items-center gap-2 bg-primary-400 hover:bg-primary-500 text-white font-bold text-sm px-4 py-2 rounded-xl disabled:opacity-60 transition-colors shadow-sm">
-          <Save size={14} /> {saving ? 'Saving…' : 'Save'}
+          {saving ? <Spinner size={14} onDark /> : <Save size={14} />} {saving ? 'Saving…' : 'Save'}
         </button>
       </div>
 
       <div className="w-full p-6 space-y-5">
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-4">
+        <div data-tour="expense-form-details" className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-4">
           <h3 className="text-sm font-bold text-gray-700">Expense Details</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -170,7 +171,7 @@ export default function ExpenseForm({ existing }: { existing?: any }) {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-4">
+        <div data-tour="expense-form-recurrence" className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-4">
           <h3 className="text-sm font-bold text-gray-700">Recurrence</h3>
           <label className="flex items-center gap-2.5 cursor-pointer">
             <input type="checkbox" checked={form.isRecurring}
@@ -200,9 +201,9 @@ export default function ExpenseForm({ existing }: { existing?: any }) {
             className="border border-gray-200 bg-white text-gray-600 font-bold text-sm px-4 py-2.5 rounded-xl hover:bg-gray-50 transition-colors">
             Cancel
           </button>
-          <button onClick={save} disabled={saving}
+          <button data-tour="expense-form-save" onClick={save} disabled={saving}
             className="flex items-center gap-2 bg-primary-400 hover:bg-primary-500 text-white font-bold text-sm px-5 py-2.5 rounded-xl disabled:opacity-60 transition-colors shadow-sm">
-            <Save size={14} /> {saving ? 'Saving…' : 'Save Expense'}
+            {saving ? <Spinner size={14} onDark /> : <Save size={14} />} {saving ? 'Saving…' : 'Save Expense'}
           </button>
         </div>
       </div>

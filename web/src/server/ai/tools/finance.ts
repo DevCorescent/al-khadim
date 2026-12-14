@@ -4,13 +4,17 @@
  */
 import { prisma } from '@/lib/prisma';
 import type { AiTool } from './_registry';
+import { ToolError } from './_registry';
+import { argDate, argDateEnd, dateRange, dubaiKey, dubaiYM, resolveClient, round, thisYear } from './_util';
 
-const FINANCE_ROLES = ['SUPER_ADMIN', 'ADMIN', 'ACCOUNTANT'];
-const FINANCE_SUMMARY_ROLES = ['SUPER_ADMIN', 'ADMIN', 'ACCOUNTANT', 'MANAGER', 'VIEWER'];
-const BUDGET_ROLES = ['SUPER_ADMIN', 'ADMIN', 'ACCOUNTANT', 'MANAGER'];
 
 const INVOICE_DOC_TYPES = ['INVOICE', 'PROFORMA_INVOICE', 'QUOTATION'];
-const INVOICE_STATUSES = ['DRAFT', 'SENT', 'PAID', 'OVERDUE', 'CANCELLED', 'ACCEPTED', 'REJECTED'];
+const INVOICE_STATUSES = ['DRAFT', 'SENT', 'PARTIALLY_PAID', 'PAID', 'OVERDUE', 'CANCELLED', 'ACCEPTED', 'REJECTED'];
+/** Statuses that can still carry a balance owed. */
+const OPEN_INVOICE_STATUSES = ['SENT', 'PARTIALLY_PAID', 'OVERDUE']; // = invoices.controller OUTSTANDING_STATUSES
+const balanceOf = (i: { totalAmount: number; amountPaid?: number | null; amountCredited?: number | null }) =>
+  Math.max(0, (i.totalAmount || 0) - (i.amountPaid || 0) - (i.amountCredited || 0));
+const money = (n: number) => `${Math.round(n || 0).toLocaleString()} AED`;
 const EXPENSE_CATEGORIES = ['RENT', 'UTILITIES', 'OFFICE_SUPPLIES', 'MARKETING', 'TRAVEL', 'PROFESSIONAL_FEES', 'MAINTENANCE', 'INSURANCE', 'IT_SOFTWARE', 'BANK_CHARGES', 'TAXES', 'OTHER'];
 const EXPENSE_STATUSES = ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'PAID', 'REJECTED'];
 const PAYROLL_STATUSES = ['DRAFT', 'PROCESSED', 'APPROVED', 'PAID'];
@@ -43,83 +47,124 @@ function periodRange(period: string, year: any, month: any, quarter: any) {
 const tools: AiTool[] = [
   {
     name: 'searchInvoices',
-    description: 'Search invoices/proforma invoices/quotations by status, document type, or issue date range. Defaults to real invoices only. Returns up to 100 rows.',
+    description: "Search invoices/proforma invoices/quotations by status, client, or issue/due date range, with balances due. Use overdueOnly for 'overdue/late/unpaid past due' questions — it is computed from the due date and unpaid balance (not only the stored OVERDUE status). Defaults to real invoices (docType INVOICE). Returns up to 100 rows plus totals.",
     parameters: {
       type: 'object',
       properties: {
-        status: { type: 'string', enum: INVOICE_STATUSES, description: 'Filter by invoice status' },
+        status: { type: 'string', enum: INVOICE_STATUSES, description: 'Filter by stored invoice status' },
+        overdueOnly: { type: 'boolean', description: 'Only invoices past their due date with a balance still owed (any open status)' },
+        unpaidOnly: { type: 'boolean', description: 'Only invoices with a balance still owed (sent, partially paid or overdue)' },
+        clientName: { type: 'string', description: 'Only this client (company name)' },
         docType: { type: 'string', enum: INVOICE_DOC_TYPES, description: "Document type, defaults to 'INVOICE'" },
-        fromDate: { type: 'string', description: 'ISO date, filters by issue date' },
-        toDate: { type: 'string', description: 'ISO date, filters by issue date' },
+        dateField: { type: 'string', enum: ['issueDate', 'dueDate'], description: 'Which date fromDate/toDate filter (default issueDate)' },
+        fromDate: { type: 'string', description: 'YYYY-MM-DD (inclusive)' },
+        toDate: { type: 'string', description: 'YYYY-MM-DD (inclusive)' },
         limit: { type: 'integer', minimum: 1, maximum: MAX_ROWS },
       },
       additionalProperties: false,
     },
-    allowedRoles: FINANCE_ROLES,
+    permission: { module: 'invoices', action: 'view' }, group: 'ask',
     handler: async (args) => {
-      const where: any = { docType: args.docType || 'INVOICE' };
+      const docType = args.docType || 'INVOICE';
+      const where: any = { docType };
       if (args.status) where.status = args.status;
+      const open = !!(args.overdueOnly || args.unpaidOnly);
+      if (open && !args.status) where.status = { in: OPEN_INVOICE_STATUSES };
+      const dateField = args.dateField === 'dueDate' ? 'dueDate' : 'issueDate';
       if (args.fromDate || args.toDate) {
-        where.issueDate = {};
-        if (args.fromDate) where.issueDate.gte = new Date(args.fromDate);
-        if (args.toDate) where.issueDate.lte = new Date(args.toDate);
+        const from = argDate(args.fromDate, 'fromDate'); const to = argDateEnd(args.toDate, 'toDate');
+        if (from && to && from > to) throw new ToolError('fromDate is after toDate');
+        where[dateField] = { ...(from && { gte: from }), ...(to && { lte: to }) };
       }
+      if (args.clientName) where.clientId = (await resolveClient(args.clientName)).id;
+      const todayStart = argDate(dubaiKey(), 'today')!;
+      // Overdue = past due (issue date when no due date, as the dashboard/aging do) with a balance owed.
+      const isOverdue = (i: any) => (i.dueDate || i.issueDate) < todayStart;
       const take = Math.min(args.limit || MAX_ROWS, MAX_ROWS);
-      const [rows, total] = await Promise.all([
-        prisma.invoice.findMany({ where, take, orderBy: { issueDate: 'desc' }, include: { client: { select: { companyName: true } } } }),
-        prisma.invoice.count({ where }),
-      ]);
+      const select = { invoiceNo: true, docType: true, totalAmount: true, amountPaid: true, amountCredited: true, currency: true, status: true, issueDate: true, dueDate: true, paidDate: true, client: { select: { companyName: true } } };
+      // Balance filtering needs every candidate row (balance is derived), so fetch the
+      // matching set with a narrow select when filtering on balance; it stays small.
+      let rows: any[];
+      let total: number;
+      if (open) {
+        const all = await prisma.invoice.findMany({ where, select, orderBy: args.overdueOnly ? { dueDate: 'asc' } : { issueDate: 'desc' }, take: 5000 });
+        const owed = all.filter((i) => balanceOf(i) > 0.005 && (!args.overdueOnly || isOverdue(i)));
+        total = owed.length;
+        rows = owed;
+      } else {
+        [rows, total] = await Promise.all([
+          prisma.invoice.findMany({ where, take, orderBy: { issueDate: 'desc' }, select }),
+          prisma.invoice.count({ where }),
+        ]);
+      }
+      const sumTotal = rows.reduce((s, i) => s + (i.totalAmount || 0), 0);
+      const sumBalance = rows.reduce((s, i) => s + balanceOf(i), 0);
+      const shown = rows.slice(0, take);
+      const now = Date.now();
       const table = {
         columns: [
-          { key: 'invoiceNo', label: 'Invoice No' }, { key: 'client', label: 'Client' }, { key: 'docType', label: 'Type' },
-          { key: 'totalAmount', label: 'Total Amount' }, { key: 'status', label: 'Status' },
-          { key: 'issueDate', label: 'Issue Date' }, { key: 'dueDate', label: 'Due Date' }, { key: 'paidDate', label: 'Paid Date' },
+          { key: 'invoiceNo', label: 'Invoice No' }, { key: 'client', label: 'Client' },
+          { key: 'totalAmount', label: 'Total' }, { key: 'balance', label: 'Balance due' }, { key: 'status', label: 'Status' },
+          { key: 'issueDate', label: 'Issued' }, { key: 'dueDate', label: 'Due' },
+          ...(args.overdueOnly ? [{ key: 'daysOverdue', label: 'Days overdue' }] : [{ key: 'paidDate', label: 'Paid' }]),
         ],
-        rows: rows.map((i) => ({
-          invoiceNo: i.invoiceNo, client: i.client?.companyName || '—', docType: i.docType, totalAmount: i.totalAmount, status: i.status,
-          issueDate: i.issueDate.toISOString().slice(0, 10), dueDate: i.dueDate ? i.dueDate.toISOString().slice(0, 10) : '—',
-          paidDate: i.paidDate ? i.paidDate.toISOString().slice(0, 10) : '—',
+        rows: shown.map((i) => ({
+          invoiceNo: i.invoiceNo, client: i.client?.companyName || '—', totalAmount: round(i.totalAmount), balance: round(balanceOf(i)), status: i.status,
+          issueDate: dubaiKey(i.issueDate), dueDate: i.dueDate ? dubaiKey(i.dueDate) : '—',
+          ...(args.overdueOnly
+            ? { daysOverdue: Math.max(0, Math.floor((now - (i.dueDate || i.issueDate).getTime()) / 86_400_000)) }
+            : { paidDate: i.paidDate ? dubaiKey(i.paidDate) : '—' }),
         })),
       };
-      const cappedNote = total > take ? ` (showing ${take} of ${total} — refine your question to narrow this down)` : '';
-      return { summary: `Found ${total} ${where.docType.toLowerCase()}${total === 1 ? '' : 's'}${cappedNote}.`, table };
+      const cappedNote = total > shown.length ? ` (showing ${shown.length} of ${total} — refine the question to narrow it down)` : '';
+      const kind = args.overdueOnly ? 'overdue ' : args.unpaidOnly ? 'unpaid ' : '';
+      const noun = docType.toLowerCase().replace('_', ' ');
+      const period = args.fromDate || args.toDate ? ` with ${dateField === 'dueDate' ? 'due' : 'issue'} date ${args.fromDate || 'any'} to ${args.toDate || 'any'}` : '';
+      const totals = open || args.status
+        ? ` Total ${money(sumTotal)}, balance still owed ${money(sumBalance)}${open ? '' : ' (on the listed rows)'}.`
+        : '';
+      return { summary: `Found ${total} ${kind}${noun}${total === 1 ? '' : 's'}${period} (as of ${dubaiKey()}).${totals}${cappedNote}`, table };
     },
   },
   {
     name: 'getRevenueSummary',
-    description: 'Get total paid invoice revenue broken down by month for a date range, defaulting to the current year.',
+    description: 'Monthly revenue for a date range (default: this calendar year, Gulf time): invoiced (invoices issued, excl. draft/cancelled) and collected (payments actually received, including partial payments), by month.',
     parameters: {
       type: 'object',
       properties: {
-        fromDate: { type: 'string', description: 'ISO date, defaults to Jan 1 of the current year' },
-        toDate: { type: 'string', description: 'ISO date, defaults to Dec 31 of the current year' },
+        fromDate: { type: 'string', description: 'YYYY-MM-DD, defaults to Jan 1 of the current year' },
+        toDate: { type: 'string', description: 'YYYY-MM-DD, defaults to Dec 31 of the current year' },
       },
       additionalProperties: false,
     },
-    allowedRoles: FINANCE_SUMMARY_ROLES,
+    permission: [{ module: 'invoices', action: 'view' }, { module: 'finance', action: 'view' }], group: 'report',
     handler: async (args) => {
-      const now = new Date();
-      const from = args.fromDate ? new Date(args.fromDate) : new Date(now.getFullYear(), 0, 1);
-      const to = args.toDate ? new Date(args.toDate) : new Date(now.getFullYear(), 11, 31, 23, 59, 59);
-      const invoices = await prisma.invoice.findMany({
-        where: { docType: 'INVOICE', status: 'PAID', paidDate: { gte: from, lte: to } },
-        select: { totalAmount: true, paidDate: true },
-      });
-      const byMonth: Record<string, number> = {};
-      for (const inv of invoices) {
-        const key = `${inv.paidDate.getFullYear()}-${inv.paidDate.getMonth()}`;
-        byMonth[key] = (byMonth[key] || 0) + inv.totalAmount;
-      }
+      const { from, to, label } = dateRange(args, thisYear());
+      const [invoices, payments] = await Promise.all([
+        prisma.invoice.findMany({
+          where: { docType: 'INVOICE', status: { notIn: ['DRAFT', 'CANCELLED'] }, issueDate: { gte: from, lte: to } },
+          select: { totalAmount: true, issueDate: true },
+        }),
+        prisma.invoicePayment.findMany({ where: { date: { gte: from, lte: to } }, select: { amount: true, date: true } }),
+      ]);
+      const ym = (d: Date) => dubaiKey(d).slice(0, 7);
+      const inv: Record<string, number> = {}; const col: Record<string, number> = {};
+      for (const i of invoices) inv[ym(i.issueDate)] = (inv[ym(i.issueDate)] || 0) + i.totalAmount;
+      for (const p of payments) col[ym(p.date)] = (col[ym(p.date)] || 0) + p.amount;
       const rows: any[] = [];
-      const cursor = new Date(from.getFullYear(), from.getMonth(), 1);
-      while (cursor <= to) {
-        const key = `${cursor.getFullYear()}-${cursor.getMonth()}`;
-        rows.push({ month: `${MONTH_LABELS[cursor.getMonth()]} ${cursor.getFullYear()}`, revenue: byMonth[key] || 0 });
-        cursor.setMonth(cursor.getMonth() + 1);
+      const startYM = dubaiYM(from); const end = ym(to);
+      for (let y = startYM.year, m = startYM.month; `${y}-${String(m).padStart(2, '0')}` <= end && rows.length < 120; m === 12 ? (y++, m = 1) : m++) {
+        const k = `${y}-${String(m).padStart(2, '0')}`;
+        rows.push({ month: `${MONTH_LABELS[m - 1]} ${y}`, invoiced: round(inv[k] || 0), collected: round(col[k] || 0) });
       }
-      const total = invoices.reduce((s, i) => s + i.totalAmount, 0);
-      const table = { columns: [{ key: 'month', label: 'Month' }, { key: 'revenue', label: 'Revenue' }], rows };
-      return { summary: `Total paid revenue of ${total.toLocaleString()} AED between ${from.toDateString()} and ${to.toDateString()} across ${invoices.length} invoice${invoices.length === 1 ? '' : 's'}.`, table };
+      const totalInv = invoices.reduce((s, i) => s + i.totalAmount, 0);
+      const totalCol = payments.reduce((s, p) => s + p.amount, 0);
+      const table = { columns: [{ key: 'month', label: 'Month' }, { key: 'invoiced', label: 'Invoiced (AED)' }, { key: 'collected', label: 'Collected (AED)' }], rows };
+      return {
+        summary: `${label}: invoiced ${money(totalInv)} across ${invoices.length} invoice${invoices.length === 1 ? '' : 's'}; collected ${money(totalCol)} across ${payments.length} payment${payments.length === 1 ? '' : 's'}.`,
+        table,
+        chart: { type: 'bar', xKey: 'month', series: [{ key: 'invoiced', label: 'Invoiced' }, { key: 'collected', label: 'Collected' }] },
+      };
     },
   },
   {
@@ -136,20 +181,21 @@ const tools: AiTool[] = [
       },
       additionalProperties: false,
     },
-    allowedRoles: FINANCE_ROLES,
+    permission: { module: 'finance', action: 'view' }, group: 'ask',
     handler: async (args) => {
       const where: any = {};
       if (args.category) where.category = args.category;
       if (args.status) where.status = args.status;
       if (args.fromDate || args.toDate) {
-        where.date = {};
-        if (args.fromDate) where.date.gte = new Date(args.fromDate);
-        if (args.toDate) where.date.lte = new Date(args.toDate);
+        const from = argDate(args.fromDate, 'fromDate'); const to = argDateEnd(args.toDate, 'toDate');
+        if (from && to && from > to) throw new ToolError('fromDate is after toDate');
+        where.date = { ...(from && { gte: from }), ...(to && { lte: to }) };
       }
       const take = Math.min(args.limit || MAX_ROWS, MAX_ROWS);
-      const [rows, total] = await Promise.all([
-        prisma.expense.findMany({ where, take, orderBy: { date: 'desc' } }),
+      const [rows, total, agg] = await Promise.all([
+        prisma.expense.findMany({ where, take, orderBy: { date: 'desc' }, select: { expenseNo: true, category: true, vendor: true, amount: true, totalAmount: true, status: true, date: true } }),
         prisma.expense.count({ where }),
+        prisma.expense.aggregate({ where, _sum: { totalAmount: true } }),
       ]);
       const table = {
         columns: [
@@ -162,7 +208,8 @@ const tools: AiTool[] = [
         })),
       };
       const cappedNote = total > take ? ` (showing ${take} of ${total})` : '';
-      return { summary: `Found ${total} expense${total === 1 ? '' : 's'}${cappedNote}.`, table };
+      const period = args.fromDate || args.toDate ? ` dated ${args.fromDate || 'any time'} to ${args.toDate || 'today'}` : ' (all dates)';
+      return { summary: `Found ${total} expense${total === 1 ? '' : 's'}${period}, totalling ${Math.round(agg._sum.totalAmount || 0).toLocaleString()} AED incl. VAT${cappedNote}.`, table };
     },
   },
   {
@@ -176,11 +223,9 @@ const tools: AiTool[] = [
       },
       additionalProperties: false,
     },
-    allowedRoles: FINANCE_SUMMARY_ROLES,
+    permission: { module: 'finance', action: 'view' }, group: 'report',
     handler: async (args) => {
-      const now = new Date();
-      const from = args.fromDate ? new Date(args.fromDate) : new Date(now.getFullYear(), 0, 1);
-      const to = args.toDate ? new Date(args.toDate) : new Date(now.getFullYear(), 11, 31, 23, 59, 59);
+      const { from, to, label } = dateRange(args, thisYear());
       const where: any = { date: { gte: from, lte: to }, status: { notIn: ['DRAFT', 'REJECTED'] } };
       const groups = await prisma.expense.groupBy({ by: ['category'], where, _sum: { totalAmount: true }, _count: { _all: true } });
       const total = groups.reduce((s, g) => s + (g._sum.totalAmount || 0), 0);
@@ -191,7 +236,7 @@ const tools: AiTool[] = [
           return { category: c, amount: g?._sum.totalAmount || 0, count: g?._count._all || 0 };
         }),
       };
-      return { summary: `Total expenses of ${total.toLocaleString()} AED between ${from.toDateString()} and ${to.toDateString()} across ${groups.length} categories.`, table };
+      return { summary: `Total expenses (excl. draft/rejected, incl. VAT) of ${Math.round(total).toLocaleString()} AED for ${label} across ${groups.length} categories.`, table: { ...table, rows: table.rows.filter((r) => r.count > 0) } };
     },
   },
   {
@@ -207,7 +252,7 @@ const tools: AiTool[] = [
       },
       additionalProperties: false,
     },
-    allowedRoles: FINANCE_ROLES,
+    permission: { module: 'payroll', action: 'view' }, group: 'ask',
     handler: async (args) => {
       const where: any = {};
       if (args.month) where.month = args.month;
@@ -247,7 +292,7 @@ const tools: AiTool[] = [
       },
       additionalProperties: false,
     },
-    allowedRoles: FINANCE_SUMMARY_ROLES,
+    permission: { module: 'payroll', action: 'view' }, group: 'report',
     handler: async (args) => {
       const now = new Date();
       const month = args.month || now.getMonth() + 1;
@@ -275,7 +320,7 @@ const tools: AiTool[] = [
     name: 'getBankAccountBalances',
     description: 'List all active bank/cash accounts with their computed current balance (opening balance plus all transactions).',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
-    allowedRoles: FINANCE_ROLES,
+    permission: { module: 'finance', action: 'view' }, group: 'ask',
     handler: async () => {
       const accounts = await prisma.bankAccount.findMany({ where: { isActive: true }, orderBy: { createdAt: 'asc' } });
       const withBalances = await Promise.all(
@@ -302,7 +347,7 @@ const tools: AiTool[] = [
       },
       additionalProperties: false,
     },
-    allowedRoles: BUDGET_ROLES,
+    permission: { module: 'finance', action: 'view' }, group: 'report',
     handler: async (args) => {
       const now = new Date();
       const year = args.year || now.getFullYear();

@@ -4,6 +4,7 @@ import { useClientAuth, clientApi } from '@/lib/clientAuth';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { UserPlus, Send, Power, Users2, Trash2 } from 'lucide-react';
+import { Skeleton, Spinner } from '@/components/ui/Loaders';
 
 export default function CompanyTeamPage() {
   const { accessToken, clientUser } = useClientAuth();
@@ -61,7 +62,7 @@ export default function CompanyTeamPage() {
       </div>
 
       {open && (
-        <div className="bg-white rounded-2xl border border-gray-200 p-5 grid sm:grid-cols-4 gap-3 items-end mb-4">
+        <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-5 grid sm:grid-cols-4 gap-3 items-end mb-4">
           <div className="sm:col-span-1">
             <label className="block text-xs font-semibold text-gray-700 mb-1.5">Name</label>
             <input className="input text-sm" value={name} onChange={e => setName(e.target.value)} placeholder="Full name" />
@@ -79,17 +80,24 @@ export default function CompanyTeamPage() {
           </div>
           <button onClick={() => inviteMutation.mutate()} disabled={!name || !email || inviteMutation.isPending}
             className="btn-primary text-sm py-2.5 justify-center disabled:opacity-50">
-            {inviteMutation.isPending ? 'Sending…' : 'Send Invite'}
+            {inviteMutation.isPending ? <><Spinner size={14} onDark /> Sending…</> : 'Send Invite'}
           </button>
         </div>
       )}
 
-      <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
+      <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] overflow-hidden">
         <div className="px-5 py-4 border-b border-gray-100">
           <p className="font-bold text-gray-800 text-sm">Team Members ({team?.length || 0})</p>
         </div>
         {isLoading ? (
-          <div className="p-8 text-center text-gray-400 text-sm">Loading…</div>
+          <div role="status" aria-label="Loading team" className="divide-y divide-gray-50">
+            {[0, 1, 2].map(i => (
+              <div key={i} className="px-5 py-4 flex items-center justify-between gap-3">
+                <div className="flex-1 min-w-0 space-y-1.5"><Skeleton className="h-3.5 w-40 max-w-[60%]" /><Skeleton className="h-2.5 w-52 max-w-[80%]" /></div>
+                <div className="flex gap-1 shrink-0"><Skeleton className="w-7 h-7 rounded-lg" /><Skeleton className="w-7 h-7 rounded-lg" /></div>
+              </div>
+            ))}
+          </div>
         ) : (team || []).length === 0 ? (
           <div className="p-8 text-center text-gray-400 text-sm">No teammates yet</div>
         ) : (
@@ -112,12 +120,13 @@ export default function CompanyTeamPage() {
                       <button onClick={() => resendMutation.mutate(u.id)} disabled={resendMutation.isPending}
                         title="Resend invite email"
                         className="p-1.5 rounded-lg text-gray-400 hover:text-primary-500 hover:bg-primary-50 transition-colors disabled:opacity-40">
-                        <Send size={13} />
+                        {resendMutation.isPending && resendMutation.variables === u.id ? <Spinner size={13} /> : <Send size={13} />}
                       </button>
                     )}
                     <button onClick={() => toggleMutation.mutate(u.id)} title={u.isActive ? 'Deactivate' : 'Activate'}
-                      className={`p-1.5 rounded-lg transition-colors ${u.isActive ? 'text-red-400 hover:bg-red-50' : 'text-emerald-500 hover:bg-emerald-50'}`}>
-                      <Power size={13} />
+                      disabled={toggleMutation.isPending}
+                      className={`p-1.5 rounded-lg transition-colors disabled:opacity-40 ${u.isActive ? 'text-red-400 hover:bg-red-50' : 'text-emerald-500 hover:bg-emerald-50'}`}>
+                      {toggleMutation.isPending && toggleMutation.variables === u.id ? <Spinner size={13} /> : <Power size={13} />}
                     </button>
                     <button
                       onClick={() => {
@@ -128,7 +137,7 @@ export default function CompanyTeamPage() {
                       disabled={removeMutation.isPending}
                       title="Remove from team"
                       className="p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors disabled:opacity-40">
-                      <Trash2 size={13} />
+                      {removeMutation.isPending && removeMutation.variables === u.id ? <Spinner size={13} /> : <Trash2 size={13} />}
                     </button>
                   </div>
                 )}

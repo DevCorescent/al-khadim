@@ -3,8 +3,9 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
-import { FilePlus2, Download, CheckCircle2, XCircle, Trash2, FileText, Loader2, FolderOpen, ClipboardCheck } from 'lucide-react';
+import { FilePlus2, Download, CheckCircle2, XCircle, Trash2, FileText, FolderOpen, ClipboardCheck } from 'lucide-react';
 import { saveResponseAsFile } from '@/lib/fileDownload';
+import { Skeleton, Spinner } from '@/components/ui/Loaders';
 
 const STATUS: Record<string, { label: string; cls: string }> = {
   REQUESTED: { label: 'Requested',     cls: 'bg-amber-50 text-amber-700 border-amber-200' },
@@ -27,6 +28,7 @@ export default function ClientDocumentsPanel({ clientId }: { clientId: string })
   const [form, setForm] = useState({ title: '', description: '', dueDate: '' });
   const [open, setOpen] = useState(false);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [downloading, setDownloading] = useState<string | null>(null);
 
   const { data, isLoading } = useQuery({
     queryKey: ['client-documents', clientId],
@@ -70,11 +72,15 @@ export default function ClientDocumentsPanel({ clientId }: { clientId: string })
   });
 
   async function download(d: any) {
+    if (downloading) return;
+    setDownloading(d.id);
     try {
       const res = await api.get(`/client-documents/${d.id}/download`, { responseType: 'blob' });
       saveResponseAsFile(res, d.title);
     } catch {
       toast.error('Download failed');
+    } finally {
+      setDownloading(null);
     }
   }
 
@@ -91,11 +97,11 @@ export default function ClientDocumentsPanel({ clientId }: { clientId: string })
             </span>
           ))}
         </div>
-        <button onClick={() => applyChecklist.mutate()} disabled={applyChecklist.isPending}
+        <button onClick={() => applyChecklist.mutate()} data-tour="crm-client-docs-checklist" disabled={applyChecklist.isPending}
           className="flex items-center gap-1.5 border border-primary-200 text-primary-600 text-xs font-bold px-3 py-2 rounded-xl hover:bg-primary-50 transition-colors disabled:opacity-50">
-          <ClipboardCheck size={13} /> {applyChecklist.isPending ? 'Applying…' : 'Apply onboarding checklist'}
+          {applyChecklist.isPending ? <Spinner size={13} /> : <ClipboardCheck size={13} />} {applyChecklist.isPending ? 'Applying…' : 'Apply onboarding checklist'}
         </button>
-        <button onClick={() => setOpen(v => !v)}
+        <button onClick={() => setOpen(v => !v)} data-tour="crm-client-docs-request"
           className="flex items-center gap-1.5 bg-primary-400 text-white text-xs font-bold px-3 py-2 rounded-xl hover:bg-primary-500 transition-colors">
           <FilePlus2 size={13} /> Request Document
         </button>
@@ -122,7 +128,8 @@ export default function ClientDocumentsPanel({ clientId }: { clientId: string })
           <div className="md:col-span-4 flex justify-end gap-2">
             <button type="button" onClick={() => setOpen(false)} className="text-xs font-semibold text-gray-500 px-3 py-2">Cancel</button>
             <button type="submit" disabled={create.isPending}
-              className="bg-primary-400 hover:bg-primary-500 text-white text-xs font-bold px-4 py-2 rounded-xl disabled:opacity-60">
+              className="inline-flex items-center gap-2 bg-primary-400 hover:bg-primary-500 text-white text-xs font-bold px-4 py-2 rounded-xl disabled:opacity-60">
+              {create.isPending && <Spinner size={13} onDark />}
               {create.isPending ? 'Sending…' : 'Send Request'}
             </button>
           </div>
@@ -130,7 +137,15 @@ export default function ClientDocumentsPanel({ clientId }: { clientId: string })
       )}
 
       {isLoading ? (
-        <div className="flex justify-center py-10"><Loader2 size={20} className="animate-spin text-gray-400" /></div>
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm divide-y divide-gray-50" role="status" aria-label="Loading documents">
+          {Array.from({ length: 3 }, (_, i) => (
+            <div key={i} className="p-4 flex items-start gap-3">
+              <Skeleton className="w-5 h-5 rounded-md shrink-0" />
+              <div className="flex-1 min-w-0 space-y-2"><Skeleton className="h-3.5 w-1/2" /><Skeleton className="h-2.5 w-3/4" /></div>
+              <Skeleton className="h-6 w-20 rounded-full hidden sm:block" />
+            </div>
+          ))}
+        </div>
       ) : !rows.length ? (
         <div className="bg-white rounded-2xl border border-gray-100 p-10 text-center">
           <FolderOpen size={26} className="text-gray-300 mx-auto mb-2" />
@@ -160,14 +175,15 @@ export default function ClientDocumentsPanel({ clientId }: { clientId: string })
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${s.cls}`}>{s.label}</span>
                     {d.filePath && (
-                      <button onClick={() => download(d)}
-                        className="flex items-center gap-1 border border-gray-200 text-gray-600 hover:bg-gray-50 text-xs font-semibold px-3 py-1.5 rounded-xl">
-                        <Download size={12} /> Download
+                      <button onClick={() => download(d)} disabled={downloading === d.id}
+                        className="flex items-center gap-1 border border-gray-200 text-gray-600 hover:bg-gray-50 text-xs font-semibold px-3 py-1.5 rounded-xl disabled:opacity-60">
+                        {downloading === d.id ? <Spinner size={12} /> : <Download size={12} />} Download
                       </button>
                     )}
                     <button onClick={() => { if (confirm(`Delete the request "${d.title}"? Any uploaded file is removed too.`)) remove.mutate(d.id); }}
-                      title="Delete request" className="p-1.5 text-gray-300 hover:text-red-500">
-                      <Trash2 size={14} />
+                      disabled={remove.isPending && remove.variables === d.id}
+                      title="Delete request" className="p-1.5 text-gray-300 hover:text-red-500 disabled:opacity-60">
+                      {remove.isPending && remove.variables === d.id ? <Spinner size={14} /> : <Trash2 size={14} />}
                     </button>
                   </div>
                 </div>
@@ -179,11 +195,11 @@ export default function ClientDocumentsPanel({ clientId }: { clientId: string })
                     <button disabled={review.isPending}
                       onClick={() => { if (!notes[d.id]?.trim()) { toast.error('Add a note so the company knows what to fix'); return; } review.mutate({ id: d.id, action: 'REJECT' }); }}
                       className="flex items-center justify-center gap-1 border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold px-3 py-1.5 rounded-xl disabled:opacity-50">
-                      <XCircle size={13} /> Reject
+                      {review.isPending && review.variables?.id === d.id && review.variables.action === 'REJECT' ? <Spinner size={13} /> : <XCircle size={13} />} Reject
                     </button>
                     <button disabled={review.isPending} onClick={() => review.mutate({ id: d.id, action: 'APPROVE' })}
                       className="flex items-center justify-center gap-1 bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-semibold px-3 py-1.5 rounded-xl disabled:opacity-50">
-                      <CheckCircle2 size={13} /> Approve
+                      {review.isPending && review.variables?.id === d.id && review.variables.action === 'APPROVE' ? <Spinner size={13} onDark /> : <CheckCircle2 size={13} />} Approve
                     </button>
                   </div>
                 )}

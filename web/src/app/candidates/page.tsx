@@ -6,6 +6,7 @@ import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import Link from 'next/link';
 import { Search, MapPin, Briefcase, Star, ArrowRight, Users, Clock, X, Lock } from 'lucide-react';
+import { Skeleton } from '@/components/ui/Loaders';
 
 const API = process.env.NEXT_PUBLIC_API_URL || '';
 
@@ -38,7 +39,7 @@ function CandidatesContent() {
       <Navbar />
       <main className="pt-[84px]">
         {/* Hero */}
-        <section className="bg-[linear-gradient(135deg,#0A3D4C_0%,#061E26_100%)] text-white py-16 sm:py-20 relative overflow-hidden">
+        <section className="bg-[linear-gradient(135deg,#0B1B29_0%,#081520_100%)] text-white py-16 sm:py-20 relative overflow-hidden">
           <div className="absolute inset-0 pointer-events-none">
             <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[600px] h-[400px] bg-blue-600/15 rounded-full blur-[100px]" />
           </div>
@@ -97,23 +98,29 @@ function CandidatesContent() {
         <section className="py-10 sm:py-14 bg-gray-50">
           <div className="max-w-7xl mx-auto px-5 sm:px-8">
             <div className="flex items-center justify-between mb-6">
-              <p className="text-sm text-gray-500">
-                {isLoading ? 'Loading…' : `${filtered.length} candidate${filtered.length !== 1 ? 's' : ''} found`}
+              {/* div, not p: the loading Skeleton is a <div> (a <div> inside <p> breaks hydration) */}
+              <div className="text-sm text-gray-500">
+                {isLoading ? <Skeleton className="inline-block align-middle h-3 w-32" /> : `${filtered.length} candidate${filtered.length !== 1 ? 's' : ''} found`}
                 {search && <span className="text-gray-400"> · "{search}"</span>}
-              </p>
+              </div>
               <Link href="/candidate/register" className="btn-primary text-xs py-2 px-4 rounded-full">
                 Submit Your CV <ArrowRight size={12} />
               </Link>
             </div>
 
             {isLoading ? (
-              <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+              <div role="status" aria-label="Loading candidates" className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                 {Array.from({ length: 8 }).map((_, i) => (
-                  <div key={i} className="bg-white rounded-2xl border border-gray-200 p-5 animate-pulse">
-                    <div className="w-12 h-12 bg-gray-100 rounded-full mb-4" />
-                    <div className="h-4 bg-gray-100 rounded w-3/4 mb-2" />
-                    <div className="h-3 bg-gray-100 rounded w-1/2 mb-4" />
-                    <div className="flex gap-2"><div className="h-5 w-12 bg-gray-100 rounded-full" /><div className="h-5 w-16 bg-gray-100 rounded-full" /></div>
+                  <div key={i} className="bg-white rounded-2xl border border-gray-100 overflow-hidden">
+                    <Skeleton className="h-1.5 rounded-none" />
+                    <div className="p-5">
+                      <div className="flex items-start justify-between mb-4"><Skeleton className="w-14 h-14 rounded-2xl" /><Skeleton className="h-5 w-14 rounded-full" /></div>
+                      <Skeleton className="h-4 w-3/4 mb-2" />
+                      <Skeleton className="h-3 w-full mb-1.5" />
+                      <Skeleton className="h-3 w-1/2 mb-4" />
+                      <div className="flex gap-1.5"><Skeleton className="h-5 w-12 rounded-full" /><Skeleton className="h-5 w-16 rounded-full" /><Skeleton className="h-5 w-10 rounded-full" /></div>
+                      <div className="mt-4 pt-3 border-t border-gray-50"><Skeleton className="h-3 w-28" /></div>
+                    </div>
                   </div>
                 ))}
               </div>

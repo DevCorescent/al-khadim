@@ -1,6 +1,7 @@
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { TAG, adminAuth, api, expectStatus, testEmail, staffWithRole } from './_client';
+import { db, purgeEmployee } from './_hrdb';
 
 describe('leave', () => {
   let token: string;
@@ -18,8 +19,10 @@ describe('leave', () => {
   });
 
   after(async () => {
-    if (leaveId) await api('DELETE', `/leave/${leaveId}`, undefined, { token });
-    if (employeeId) await api('DELETE', `/employees/${employeeId}`, undefined, { token });
+    // Approved leaves can't be deleted through the API (they must be cancelled) and they write
+    // attendance rows, so purge the test employee directly.
+    await purgeEmployee(employeeId);
+    await db.$disconnect();
   });
 
   test('requires a staff token', async () => {
@@ -41,7 +44,7 @@ describe('leave', () => {
 
   test('create ignores status/approval fields (mass assignment)', async () => {
     const res = await api('POST', '/leave', {
-      employeeId, leaveType: 'SICK', startDate: '2026-11-01', endDate: '2026-11-01', days: '1',
+      employeeId, leaveType: 'SICK', startDate: '2026-11-03', endDate: '2026-11-03', days: '1', // 2026-11-01 is a weekend day
       status: 'APPROVED', approvedBy: 'Mallory', approvedAt: '2026-01-01', id: 'hijack',
     }, { token });
     expectStatus(res, 201);
@@ -52,13 +55,15 @@ describe('leave', () => {
   });
 
   test('create validation', async () => {
-    const ok = { employeeId, leaveType: 'ANNUAL', startDate: '2026-10-01', endDate: '2026-10-02', days: 2 };
+    // HR revamp: days are computed from the dates (working days), so `days` is no longer validated.
+    const ok = { employeeId, leaveType: 'ANNUAL', startDate: '2026-10-05', endDate: '2026-10-06' };
     expectStatus(await api('POST', '/leave', { employeeId }, { token }), 400);
+    expectStatus(await api('POST', '/leave', { ...ok, leaveType: 'BOGUS' }, { token }), 400);
     expectStatus(await api('POST', '/leave', { ...ok, startDate: 'nope' }, { token }), 400);
-    expectStatus(await api('POST', '/leave', { ...ok, days: 'two' }, { token }), 400);
-    expectStatus(await api('POST', '/leave', { ...ok, days: 0 }, { token }), 400);
     expectStatus(await api('POST', '/leave', { ...ok, endDate: '2026-09-01' }, { token }), 400);
-    expectStatus(await api('POST', '/leave', { ...ok, employeeId: 'no-such-employee' }, { token }), 400);
+    expectStatus(await api('POST', '/leave', { ...ok, startDate: '2026-11-07', endDate: '2026-11-08' }, { token }), 400); // weekend only
+    expectStatus(await api('POST', '/leave', { ...ok, startDate: '2026-10-01', endDate: '2026-10-01' }, { token }), 409); // overlaps
+    expectStatus(await api('POST', '/leave', { ...ok, employeeId: 'no-such-employee' }, { token }), 404);
   });
 
   test('lists and filters by employee', async () => {
@@ -101,12 +106,13 @@ describe('leave', () => {
     const accountant = await staffWithRole('ACCOUNTANT');
     const viewer = await staffWithRole('VIEWER');
     const ids: string[] = [];
-    const req = { employeeId, leaveType: 'ANNUAL', startDate: '2097-03-01', endDate: '2097-03-02', days: 2 };
+    // UNPAID is unlimited, so no balance is needed for a far-future request.
+    const req = { employeeId, leaveType: 'UNPAID', startDate: '2097-03-04', endDate: '2097-03-05' };
     try {
       let res = await api('POST', '/leave', req, { token: hr.token });
       expectStatus(res, 201);
       ids.push(res.data.id);
-      res = await api('PUT', `/leave/${ids[0]}`, { status: 'REJECTED' }, { token: hr.token });
+      res = await api('PUT', `/leave/${ids[0]}`, { status: 'REJECTED', reason: 'QA' }, { token: hr.token });
       expectStatus(res, 200);
       assert.equal(res.data.status, 'REJECTED');
 
@@ -123,7 +129,7 @@ describe('leave', () => {
         expectStatus(await api('GET', '/leave', undefined, { token: t }), 403);
         expectStatus(await api('POST', '/leave', req, { token: t }), 403);
         expectStatus(await api('PUT', `/leave/${ids[0]}`, { status: 'APPROVED' }, { token: t }), 403);
-        expectStatus(await api('PUT', `/leave/${ids[0]}`, { status: 'REJECTED' }, { token: t }), 403);
+        expectStatus(await api('PUT', `/leave/${ids[0]}`, { status: 'REJECTED', reason: 'QA' }, { token: t }), 403);
         expectStatus(await api('PUT', `/leave/${ids[0]}`, { notes: 'x' }, { token: t }), 403);
         expectStatus(await api('DELETE', `/leave/${ids[0]}`, undefined, { token: t }), 403);
       }

@@ -101,6 +101,10 @@ function toOpenAiMessage(m: any) {
   return { role, content: m.content };
 }
 
+const PUBLIC_HISTORY_MESSAGES = 16;
+/** Per-request provider timeout; the SDK retries once on transient errors. */
+const LLM_OPTS = { timeout: 30_000, maxRetries: 1 };
+
 export const chat = handler(async (req) => {
   const { configured, publicEnabled, client, model, temperature, maxTokens, rateLimitPublicPerIpPerHour } = await getClient();
   const max = Number(rateLimitPublicPerIpPerHour) > 0 ? Number(rateLimitPublicPerIpPerHour) : DEFAULT_PUBLIC_LIMIT;
@@ -131,9 +135,12 @@ export const chat = handler(async (req) => {
     });
   }
 
-  const history = await prisma.chatMessage.findMany({
-    where: { conversationId: conversation.id }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-  });
+  // Only the most recent messages go back to the model (whole turns, starting at a user message).
+  const recent = (await prisma.chatMessage.findMany({
+    where: { conversationId: conversation.id }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: PUBLIC_HISTORY_MESSAGES,
+  })).reverse();
+  const firstUser = recent.findIndex((m) => m.role === 'USER');
+  const history = firstUser === -1 ? [] : recent.slice(firstUser);
 
   const messages: any[] = [
     { role: 'system', content: PUBLIC_SYSTEM_PROMPT },
@@ -142,6 +149,7 @@ export const chat = handler(async (req) => {
   ];
 
   const tools = getPublicTools();
+  const abort = new AbortController();
   const turnMessages: any[] = [{ role: 'USER', content: message.trim() }];
 
   // Headers go out as soon as the Response is returned (like res.flushHeaders()
@@ -156,7 +164,7 @@ export const chat = handler(async (req) => {
         tools: tools.length ? tools : undefined,
         tool_choice: tools.length ? 'auto' : undefined,
         stream: true,
-      } as any);
+      } as any, { ...LLM_OPTS, signal: abort.signal });
 
       let assistantContent = '';
       const toolCallAccum: any[] = [];
@@ -185,15 +193,18 @@ export const chat = handler(async (req) => {
         messages.push({ role: 'assistant', content: assistantContent || null, tool_calls: toolCalls });
         turnMessages.push({ role: 'ASSISTANT', content: assistantContent || null, toolCalls });
 
-        for (const tc of toolCalls) {
+        // Run the (independent) tool calls in parallel, then append results in call order.
+        const results = await Promise.all(toolCalls.map(async (tc) => {
           let args = {};
           try { args = JSON.parse(tc.function.arguments || '{}'); } catch { /* leave empty */ }
-          let result;
           try {
-            result = await executePublicTool(tc.function.name, args);
+            return await executePublicTool(tc.function.name, args);
           } catch (err: any) {
-            result = { summary: `Error: ${err.message}` };
+            return { summary: `Error: ${err.message}` };
           }
+        }));
+        for (const [i, tc] of toolCalls.entries()) {
+          const result: any = results[i];
           if (result.table) finalStructured = result;
           res.write('tool_result', { name: tc.function.name, ...result });
 
@@ -206,7 +217,7 @@ export const chat = handler(async (req) => {
         // public toolset is tiny and non-chained, so no hop loop is needed.
         const followUp: any = await client.chat.completions.create({
           model, temperature, max_tokens: maxTokens, messages, stream: true,
-        } as any);
+        } as any, { ...LLM_OPTS, signal: abort.signal });
 
         let finalContent = '';
         for await (const chunk of followUp) {
@@ -245,6 +256,10 @@ export const chat = handler(async (req) => {
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       void run(sseChannel(controller));
+    },
+    cancel() {
+      // Visitor closed the widget / navigated away: stop generating tokens.
+      abort.abort();
     },
   });
   return new Response(stream, { headers: SSE_HEADERS });

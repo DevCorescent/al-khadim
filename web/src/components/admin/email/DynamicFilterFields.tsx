@@ -1,6 +1,7 @@
 'use client';
 import { useQuery } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { Skeleton } from '@/components/ui/Loaders';
 
 export interface FilterField {
   key: string;
@@ -35,7 +36,13 @@ export default function DynamicFilterFields({ recipientType, filters, onFiltersC
   }
 
   if (metaLoading) {
-    return <div className="text-xs text-gray-400 py-4 text-center">Loading filters…</div>;
+    return (
+      <div role="status" aria-label="Loading filters" className="grid sm:grid-cols-2 gap-3">
+        {Array.from({ length: 4 }, (_, i) => (
+          <div key={i} className="space-y-1.5"><Skeleton className="h-2.5 w-20" /><Skeleton className="h-9 rounded-xl" /></div>
+        ))}
+      </div>
+    );
   }
 
   if (fields.length === 0) {

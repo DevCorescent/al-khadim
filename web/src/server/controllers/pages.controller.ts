@@ -9,9 +9,9 @@ import { parseUpload } from '../upload';
 import { deleteUpload } from '../storage';
 import { rateLimit } from '../rateLimit';
 import { sanitizePageDoc } from '../utils/pageSanitize';
-import { emptyDoc, findNode } from '@/lib/pageBuilder/doc';
+import { emptyDoc, findNode, normalizeDoc } from '@/lib/pageBuilder/doc';
 import { PAGE_TEMPLATES } from '@/lib/pageBuilder/templates';
-import { slugError, slugify, type PageDoc } from '@/lib/pageBuilder/types';
+import { pagePath, slugError, slugify, type PageDoc } from '@/lib/pageBuilder/types';
 
 const MAX_REVISIONS = 60;
 
@@ -55,11 +55,18 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
 export const list = handler(async (req) => {
   await requirePermission(req, 'pages', 'view');
   const pages = await prisma.page.findMany({ orderBy: { updatedAt: 'desc' }, select: { ...summary, draft: true, published: true } });
-  return json(pages.map(({ draft, published, ...p }) => ({
-    ...p,
-    sections: Array.isArray((draft as any)?.sections) ? (draft as any).sections.length : 0,
-    hasUnpublishedChanges: p.status === 'published' && !same(draft, published),
-  })));
+  return json(pages.map(({ draft, published, ...p }) => {
+    const d = normalizeDoc(draft);
+    const s = d.settings.service;
+    return {
+      ...p,
+      kind: d.settings.kind,
+      path: pagePath(p.slug, d.settings.kind),
+      service: d.settings.kind === 'service' ? { title: s.title || p.title, category: s.category, icon: s.icon, image: s.image, order: s.order, listed: s.listed, featured: s.featured, badge: s.badge } : null,
+      sections: d.sections.length,
+      hasUnpublishedChanges: p.status === 'published' && !same(draft, published),
+    };
+  }));
 });
 
 export const create = handler(async (req) => {
@@ -72,7 +79,17 @@ export const create = handler(async (req) => {
   if (b.doc) doc = sanitizePageDoc(b.doc);
   else if (b.template) {
     const t = PAGE_TEMPLATES.find(x => x.id === b.template);
-    if (t) doc = sanitizePageDoc({ ...emptyDoc(), sections: t.build() });
+    if (t) {
+      const base = emptyDoc();
+      doc = sanitizePageDoc({ ...base, settings: { ...base.settings, ...(t.settings?.() || {}) }, sections: t.build() });
+    }
+  }
+  if (doc.settings.kind === 'service') {
+    // A new service page starts with its own name on the card, not the sample's.
+    const svc = doc.settings.service;
+    if (!b.doc) { svc.title = title; svc.order = Number(b.order) || svc.order; }
+    svc.title ||= title;
+    doc.seo.title = b.doc ? doc.seo.title : `${title} | Al Khadim`;
   }
   doc.seo.title ||= title;
   const page = await prisma.page.create({

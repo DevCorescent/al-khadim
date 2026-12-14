@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { ArrowRight, Clock, Mail, MapPin, Phone } from 'lucide-react';
 import { useSiteConfig } from '@/lib/siteConfig';
-import { normalizeFooter, normalizeNavbar, safeHref } from '@/lib/homepage/config';
+import { displayPhone, normalizeFooter, normalizeNavbar, safeHref } from '@/lib/homepage/config';
 import { BrandMark, SOCIAL_ICONS, socialEntries } from './Navbar';
 
 /** The contact column takes whatever width the link columns leave on the 12-col grid. */
@@ -29,6 +29,7 @@ export default function Footer({ config, navConfig }: { config?: any; navConfig?
   const legal = (f.legalLinks || []).filter((l: any) => l?.label && safeHref(l.href));
   const copyright = String(f.copyright || '').replace('{year}', String(new Date().getFullYear()));
   const mapHref = safeHref(f.mapUrl);
+  const phone = displayPhone(f.phone);
 
   return (
     <footer className="relative bg-hp-ink text-white/60 overflow-hidden">
@@ -95,9 +96,9 @@ export default function Footer({ config, navConfig }: { config?: any; navConfig?
                   {mapHref ? <a href={mapHref} target="_blank" rel="noopener noreferrer" className="hover:text-hp-gold transition-colors">{f.address}</a> : <span>{f.address}</span>}
                 </li>
               )}
-              {f.phone && (
+              {phone && (
                 <li className="flex gap-3"><Phone size={16} className="text-hp-gold shrink-0 mt-0.5" />
-                  <a href={`tel:${String(f.phone).replace(/\s/g, '')}`} className="hover:text-hp-gold transition-colors">{f.phone}</a></li>
+                  <a href={`tel:${phone.replace(/[^\d+]/g, '')}`} className="hover:text-hp-gold transition-colors">{phone}</a></li>
               )}
               {f.email && (
                 <li className="flex gap-3"><Mail size={16} className="text-hp-gold shrink-0 mt-0.5" />

@@ -35,9 +35,9 @@ export default function CandidateLoginPage() {
   return (
     <div className="min-h-screen flex flex-col lg:flex-row">
       {/* Left panel */}
-      <div className="hidden lg:flex lg:w-5/12 bg-[linear-gradient(135deg,#0A3D4C_0%,#061E26_100%)] flex-col justify-between p-14 relative overflow-hidden">
+      <div className="hidden lg:flex lg:w-5/12 bg-[linear-gradient(135deg,#0B1B29_0%,#081520_100%)] flex-col justify-between p-14 relative overflow-hidden">
         <div className="absolute inset-0 pointer-events-none">
-          <div className="absolute top-0 right-0 w-[600px] h-[600px] bg-[#C6A15B]/10 rounded-full blur-[120px] -translate-y-1/2 translate-x-1/3" />
+          <div className="absolute top-0 right-0 w-[600px] h-[600px] bg-[#C3A16A]/10 rounded-full blur-[120px] -translate-y-1/2 translate-x-1/3" />
           <div className="absolute bottom-0 left-0 w-[400px] h-[400px] bg-primary-400/5 rounded-full blur-[80px]" />
         </div>
         <Link href="/" className="relative z-10 flex items-center gap-2.5">
@@ -45,7 +45,7 @@ export default function CandidateLoginPage() {
           <span className="text-white font-bold text-lg">Al Khadim</span>
         </Link>
         <div className="relative z-10">
-          <p className="text-[#C6A15B] text-xs font-bold tracking-widest uppercase mb-4">CANDIDATE PORTAL</p>
+          <p className="text-[#C3A16A] text-xs font-bold tracking-widest uppercase mb-4">CANDIDATE PORTAL</p>
           <h2 className="text-4xl font-bold text-white leading-tight mb-4">
             Track your<br />career journey<br />
             <span className="text-gray-400 font-normal">all in one place.</span>

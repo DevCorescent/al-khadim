@@ -97,17 +97,17 @@ const fmt = (d: Date) => d.toLocaleString('en-AE', { dateStyle: 'medium', timeSt
 /** The credentials section for the candidate's email (values escaped; fragment HTML). */
 export function credentialsEmailBlock(c: { label?: string | null; loginUrl?: string | null; instructions?: string | null; expiresAt: Date }, plain: { username: string; password: string }) {
   const row = (label: string, value: string, mono = false) =>
-    `<tr><td style="padding:10px 14px;border-top:1px solid #E3E8EA;font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#5F6B70;width:38%;background:#FAFBFB">${label}</td>`
-    + `<td style="padding:10px 14px;border-top:1px solid #E3E8EA;font-family:${mono ? "'Courier New',Courier,monospace" : 'Arial,Helvetica,sans-serif'};font-size:14px;font-weight:700;color:#1F2A30;word-break:break-all">${value}</td></tr>`;
+    `<tr><td style="padding:10px 14px;border-top:1px solid #E3E8EA;font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#5B6878;width:38%;background:#FAFBFB">${label}</td>`
+    + `<td style="padding:10px 14px;border-top:1px solid #E3E8EA;font-family:${mono ? "'Courier New',Courier,monospace" : 'Arial,Helvetica,sans-serif'};font-size:14px;font-weight:700;color:#1B2F45;word-break:break-all">${value}</td></tr>`;
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:6px 0 16px;border:1px solid #E3E8EA;border-radius:10px;border-collapse:separate;overflow:hidden">
-    <tr><td colspan="2" style="padding:12px 14px;background:#0D4E60;font-family:Arial,Helvetica,sans-serif;font-size:13px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#FFFFFF">Your interview login${c.label ? ` — ${escapeHtml(c.label)}` : ''}</td></tr>
-    ${c.loginUrl ? row('Login page', `<a href="${escapeHtml(c.loginUrl)}" style="color:#0D4E60">${escapeHtml(c.loginUrl)}</a>`) : ''}
+    <tr><td colspan="2" style="padding:12px 14px;background:#102638;font-family:Arial,Helvetica,sans-serif;font-size:13px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#FFFFFF">Your interview login${c.label ? ` — ${escapeHtml(c.label)}` : ''}</td></tr>
+    ${c.loginUrl ? row('Login page', `<a href="${escapeHtml(c.loginUrl)}" style="color:#102638">${escapeHtml(c.loginUrl)}</a>`) : ''}
     ${row('Username', escapeHtml(plain.username), true)}
     ${row('Password', escapeHtml(plain.password), true)}
     ${row('Valid until', escapeHtml(fmt(c.expiresAt)))}
   </table>
   ${c.instructions ? `<p style="margin:0 0 12px">${escapeHtml(c.instructions).replace(/\n/g, '<br/>')}</p>` : ''}
-  <p style="margin:0 0 14px;font-size:13px;color:#5F6B70">Please keep these details private. They are also shown in your candidate dashboard until they expire.</p>`;
+  <p style="margin:0 0 14px;font-size:13px;color:#5B6878">Please keep these details private. They are also shown in your candidate dashboard until they expire.</p>`;
 }
 
 export { fmt as formatCredentialExpiry };

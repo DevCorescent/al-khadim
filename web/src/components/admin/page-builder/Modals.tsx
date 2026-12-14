@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, BookmarkPlus, Eye, History, Loader2, RotateCcw, Save, X } from 'lucide-react';
 import api from '@/lib/api';
 import { inputCls } from './controls';
+import { Skeleton } from '@/components/ui/Loaders';
 
 function Shell({ title, icon, onClose, children, width = 'max-w-lg' }: { title: string; icon: React.ReactNode; onClose: () => void; children: React.ReactNode; width?: string }) {
   useEffect(() => {
@@ -46,7 +47,13 @@ export function RevisionsModal({ pageId, onClose, onRestore, onSnapshot }: {
           </button>
         </form>
         <div className="max-h-[50vh] overflow-y-auto -mx-1 px-1 space-y-1.5">
-          {isLoading && <div className="py-10 grid place-items-center text-gray-400"><Loader2 className="animate-spin" /></div>}
+          {isLoading && Array.from({ length: 4 }, (_, i) => (
+            <div key={i} aria-hidden className="flex items-center gap-3 rounded-xl border border-gray-200 px-3.5 py-2.5">
+              <Skeleton className="w-2 h-2 rounded-full shrink-0" />
+              <div className="flex-1 min-w-0 space-y-1.5"><Skeleton className="h-3" style={{ width: `${40 + i * 12}%` }} /><Skeleton className="h-2.5 w-1/3" /></div>
+              <Skeleton className="h-7 w-14 rounded-md" /><Skeleton className="h-7 w-20 rounded-md" />
+            </div>
+          ))}
           {data && !data.length && <p className="text-center text-sm text-gray-400 py-10">No saved versions yet. Versions are created when you publish, save a named version, or restore.</p>}
           {data?.map(r => (
             <div key={r.id} className="flex items-center gap-3 rounded-xl border border-gray-200 px-3.5 py-2.5 hover:border-gray-300">

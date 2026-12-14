@@ -7,6 +7,7 @@ import toast from 'react-hot-toast';
 import { ArrowLeft } from 'lucide-react';
 import { EmailEditorHandle } from '@/components/admin/email/EmailEditor';
 import TemplateBuilderForm, { TemplateFormValue } from '@/components/admin/email/TemplateBuilderForm';
+import { Spinner } from '@/components/ui/Loaders';
 
 const slugify = (s: string) => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
 
@@ -71,7 +72,8 @@ export default function NewTemplatePage() {
       <TemplateBuilderForm value={value} onChange={onChange} editorRef={editorRef} />
 
       <div className="flex justify-end mt-5">
-        <button onClick={submit} disabled={create.isPending} className="btn-primary text-sm py-2.5 px-5 disabled:opacity-60">
+        <button data-tour="template-save" onClick={submit} disabled={create.isPending} className="inline-flex items-center gap-2 btn-primary text-sm py-2.5 px-5 disabled:opacity-60">
+          {create.isPending && <Spinner size={13} onDark />}
           {create.isPending ? 'Saving…' : 'Save Template'}
         </button>
       </div>

@@ -3,6 +3,20 @@ import { prisma } from '@/lib/prisma';
 import { requirePermission } from '../permissions';
 import { body, handler, HttpError, json, query } from '../http';
 import { pagination, toDate, toNumber } from '../validate';
+import { ensureBankLedger, ensureChartOfAccounts } from '../accounting/chart';
+import { postBankTxn, postOpening } from '../accounting/posting';
+import { syncSourceEntry } from '../accounting/ledger';
+
+const TX_OPTIONS = { maxWait: 10_000, timeout: 60_000 };
+
+/** Optional ledger account a manual bank transaction is categorised to. */
+async function checkCounterAccount(id: any) {
+  if (!id) return null;
+  const acc = await prisma.ledgerAccount.findUnique({ where: { id: String(id) } });
+  if (!acc) throw new HttpError(400, 'Ledger account not found');
+  if (!acc.isActive) throw new HttpError(400, 'Ledger account is inactive');
+  return acc.id;
+}
 
 const ACCOUNT_TYPES = ['BANK', 'CASH', 'PETTY_CASH'];
 
@@ -65,19 +79,26 @@ export const create = handler(async (req) => {
   if (type) checkType(type);
   const opening = toNumber(openingBalance, 'openingBalance') ?? 0;
   try {
-    const account = await prisma.bankAccount.create({
-      data: {
-        name,
-        type: type || 'BANK',
-        bankName: bankName || null,
-        accountNumber: accountNumber || null,
-        iban: iban || null,
-        currency: currency || 'AED',
-        openingBalance: opening,
-      },
-    });
+    await ensureChartOfAccounts();
+    const account = await prisma.$transaction(async (tx) => {
+      const created = await tx.bankAccount.create({
+        data: {
+          name,
+          type: type || 'BANK',
+          bankName: bankName || null,
+          accountNumber: accountNumber || null,
+          iban: iban || null,
+          currency: currency || 'AED',
+          openingBalance: opening,
+        },
+      });
+      await ensureBankLedger(created.id, tx);
+      await postOpening(created.id, { db: tx }); // Dr bank, Cr opening balance equity
+      return created;
+    }, TX_OPTIONS);
     return json({ ...account, currentBalance: account.openingBalance }, 201);
   } catch (err: any) {
+    if (err instanceof HttpError) throw err;
     return json({ error: err.message }, 400);
   }
 });
@@ -103,9 +124,16 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
   if (isActive !== undefined) data.isActive = toBool(isActive);
 
   try {
-    const account = await prisma.bankAccount.update({ where: { id: params.id }, data });
+    await ensureChartOfAccounts();
+    const account = await prisma.$transaction(async (tx) => {
+      const saved = await tx.bankAccount.update({ where: { id: params.id }, data });
+      await ensureBankLedger(saved.id, tx); // keeps the ledger account's name/active flag in step
+      await postOpening(saved.id, { db: tx });
+      return saved;
+    }, TX_OPTIONS);
     return json({ ...account, currentBalance: await computeBalance(account.id, account.openingBalance) });
   } catch (err: any) {
+    if (err instanceof HttpError) throw err;
     if (err?.code === 'P2025') return json({ error: 'Account not found' }, 404);
     return json({ error: err.message }, 400);
   }
@@ -125,9 +153,20 @@ export const remove = handler<{ id: string }>(async (req, { params }) => {
     return json({ error: `This account has ${txnCount} transaction(s) and cannot be deleted.` }, 400);
   }
   try {
-    await prisma.bankAccount.delete({ where: { id: params.id } });
+    await prisma.$transaction(async (tx) => {
+      await syncSourceEntry('OPENING', params.id, null, { db: tx });
+      const ledger = await tx.ledgerAccount.findUnique({ where: { bankAccountId: params.id }, include: { _count: { select: { lines: true } } } });
+      if (ledger && ledger._count.lines) {
+        // Keep the ledger account for history (void entries), just detach and deactivate it.
+        await tx.ledgerAccount.update({ where: { id: ledger.id }, data: { bankAccountId: null, isActive: false, name: `${ledger.name} (closed)` } });
+      } else if (ledger) {
+        await tx.ledgerAccount.delete({ where: { id: ledger.id } });
+      }
+      await tx.bankAccount.delete({ where: { id: params.id } });
+    }, TX_OPTIONS);
     return json({ message: 'Account deleted' });
-  } catch {
+  } catch (err: any) {
+    if (err instanceof HttpError) throw err;
     return json({ error: 'Account not found' }, 404);
   }
 });
@@ -138,7 +177,8 @@ export const createTransaction = handler<{ id: string }>(async (req, { params })
   const account = await prisma.bankAccount.findUnique({ where: { id: params.id } });
   if (!account) return json({ error: 'Account not found' }, 404);
 
-  const { type, amount, description, date } = await body(req);
+  const { type, amount, description, date, ledgerAccountId } = await body(req);
+  const counterAccountId = await checkCounterAccount(ledgerAccountId);
   if (!type || amount == null || amount === '') return json({ error: 'type and amount are required' }, 400);
   if (!['DEPOSIT', 'WITHDRAWAL', 'ADJUSTMENT'].includes(type)) {
     return json({ error: 'type must be DEPOSIT, WITHDRAWAL, or ADJUSTMENT' }, 400);
@@ -154,18 +194,25 @@ export const createTransaction = handler<{ id: string }>(async (req, { params })
   if (type === 'WITHDRAWAL') signedAmount = -Math.abs(signedAmount);
 
   try {
-    const txn = await prisma.accountTransaction.create({
-      data: {
-        accountId: account.id,
-        type,
-        amount: signedAmount,
-        description: description || null,
-        date: txnDate || new Date(),
-        createdBy: user.id,
-      },
-    });
+    await ensureChartOfAccounts();
+    const txn = await prisma.$transaction(async (tx) => {
+      const created = await tx.accountTransaction.create({
+        data: {
+          accountId: account.id,
+          type,
+          amount: signedAmount,
+          description: description || null,
+          date: txnDate || new Date(),
+          createdBy: user.id,
+        },
+      });
+      // Dr/Cr bank against the chosen ledger account (default: Uncategorised).
+      await postBankTxn(created.id, { db: tx, userId: user.id, counterAccountId });
+      return created;
+    }, TX_OPTIONS);
     return json(txn, 201);
   } catch (err: any) {
+    if (err instanceof HttpError) throw err;
     return json({ error: err.message }, 400);
   }
 });
@@ -173,7 +220,8 @@ export const createTransaction = handler<{ id: string }>(async (req, { params })
 /* ─── POST /transfer  (paired transfer between two accounts) ──── */
 export const transfer = handler(async (req) => {
   const user = await requirePermission(req, 'finance', 'create');
-  const { fromAccountId, toAccountId, amount, description } = await body(req);
+  const { fromAccountId, toAccountId, amount, description, date } = await body(req);
+  const txnDate = toDate(date, 'date') || new Date();
   if (!fromAccountId || !toAccountId || amount == null || amount === '') {
     return json({ error: 'fromAccountId, toAccountId and amount are required' }, 400);
   }
@@ -193,16 +241,20 @@ export const transfer = handler(async (req) => {
 
   const desc = description || `Transfer: ${fromAccount.name} → ${toAccount.name}`;
   try {
-    const [out, into] = await prisma.$transaction([
-      prisma.accountTransaction.create({
-        data: { accountId: fromAccountId, type: 'TRANSFER_OUT', amount: -amt, description: desc, createdBy: user.id },
-      }),
-      prisma.accountTransaction.create({
-        data: { accountId: toAccountId, type: 'TRANSFER_IN', amount: amt, description: desc, createdBy: user.id },
-      }),
-    ]);
+    await ensureChartOfAccounts();
+    const { out, into } = await prisma.$transaction(async (tx) => {
+      const out = await tx.accountTransaction.create({
+        data: { accountId: fromAccountId, type: 'TRANSFER_OUT', amount: -amt, description: desc, date: txnDate, createdBy: user.id },
+      });
+      const into = await tx.accountTransaction.create({
+        data: { accountId: toAccountId, type: 'TRANSFER_IN', amount: amt, description: desc, date: txnDate, createdBy: user.id },
+      });
+      await postBankTxn(out.id, { db: tx, userId: user.id, pairId: into.id }); // Dr destination, Cr source
+      return { out, into };
+    }, TX_OPTIONS);
     return json({ out, into }, 201);
   } catch (err: any) {
+    if (err instanceof HttpError) throw err;
     return json({ error: err.message }, 400);
   }
 });

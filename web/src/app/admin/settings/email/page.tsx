@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
 import { Mail, Save, Send, ShieldCheck, ShieldOff, Info } from 'lucide-react';
+import { LoadingOverlay, Spinner } from '@/components/ui/Loaders';
 
 interface SmtpSettings {
   enabled: boolean;
@@ -111,29 +112,32 @@ export default function EmailSettingsPage() {
             <p className="text-xs text-gray-400">The mail server used by every email the platform sends</p>
           </div>
         </div>
-        <div className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
+        <div data-tour="smtp-status" className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
           usingDb ? 'bg-emerald-50 border-emerald-100 text-emerald-700'
           : usingEnv ? 'bg-amber-50 border-amber-100 text-amber-700'
           : 'bg-gray-50 border-gray-100 text-gray-500'
         }`}>
-          {usingDb ? <ShieldCheck size={14} /> : <Info size={14} />}
-          {usingDb
+          {isLoading ? <Spinner size={14} /> : usingDb ? <ShieldCheck size={14} /> : <Info size={14} />}
+          {isLoading
+            ? <span>Checking mail server…</span>
+            : usingDb
             ? <span>Live: sending via {data?.host}</span>
             : usingEnv
               ? <span>Live: using the server&apos;s <code className="font-mono">SMTP_HOST</code> fallback</span>
               : <span>Not configured: emails are only logged to the server console</span>}
         </div>
-        <button type="submit" disabled={save.isPending || isLoading}
-          className="btn-primary text-sm py-2 px-5 flex items-center gap-2 disabled:opacity-60">
-          <Save size={14} />{save.isPending ? 'Saving…' : 'Save Settings'}
+        <button type="submit" disabled={save.isPending || isLoading} data-tour="smtp-save"
+          className="btn-primary text-sm py-2 px-5 flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed">
+          {save.isPending ? <Spinner size={14} onDark /> : <Save size={14} />}{save.isPending ? 'Saving…' : 'Save Settings'}
         </button>
       </div>
 
+      <LoadingOverlay show={isLoading} label="Loading settings…">
       <div className="grid xl:grid-cols-3 gap-4 items-start">
         {/* Main column */}
         <section className="xl:col-span-2 bg-white rounded-2xl border border-gray-200 p-5 space-y-4">
           <div className="flex items-start justify-between gap-3">
-            <label className="cursor-pointer">
+            <label className="cursor-pointer" data-tour="smtp-enable">
               <span className="flex items-center gap-2">
                 <input type="checkbox" checked={form.enabled} onChange={e => setField('enabled', e.target.checked)}
                   className="w-4 h-4 rounded accent-primary-500" />
@@ -148,14 +152,14 @@ export default function EmailSettingsPage() {
 
           <div>
             <label className="label">Quick setup</label>
-            <select className={INPUT} value="" onChange={e => applyPreset(e.target.value)}>
+            <select className={INPUT} value="" onChange={e => applyPreset(e.target.value)} data-tour="smtp-preset">
               <option value="">Choose a provider to fill host &amp; port…</option>
               {PRESETS.map(p => <option key={p.label} value={p.label}>{p.label}</option>)}
             </select>
             {presetNote && <p className="text-[11px] text-primary-600 mt-1">{presetNote}</p>}
           </div>
 
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div data-tour="smtp-server-fields" className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="sm:col-span-2">
               <label className="label">SMTP Host *</label>
               <input className={INPUT} value={form.host} onChange={e => setField('host', e.target.value)} placeholder="smtp.gmail.com" />
@@ -204,15 +208,15 @@ export default function EmailSettingsPage() {
 
         {/* Side column */}
         <div className="space-y-4">
-          <section className="bg-white rounded-2xl border border-gray-200 p-5 space-y-3">
+          <section data-tour="smtp-test" className="bg-white rounded-2xl border border-gray-200 p-5 space-y-3">
             <h2 className="text-sm font-bold text-gray-900">Send a Test Email</h2>
             <p className="text-xs text-gray-400">
               Tests the form as it is, even before saving. With the host blank, it tests whatever is currently live.
             </p>
             <input className={INPUT} type="email" value={testTo} onChange={e => setTestTo(e.target.value)} placeholder="you@example.com" />
             <button type="button" onClick={() => testTo && test.mutate()} disabled={test.isPending || !testTo}
-              className="btn-outline w-full text-sm py-2 px-4 flex items-center justify-center gap-2 disabled:opacity-50">
-              <Send size={13} />{test.isPending ? 'Sending…' : 'Send Test'}
+              className="btn-outline w-full text-sm py-2 px-4 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
+              {test.isPending ? <Spinner size={13} /> : <Send size={13} />}{test.isPending ? 'Sending…' : 'Send Test'}
             </button>
           </section>
 
@@ -224,6 +228,7 @@ export default function EmailSettingsPage() {
           </section>
         </div>
       </div>
+      </LoadingOverlay>
     </form>
   );
 }

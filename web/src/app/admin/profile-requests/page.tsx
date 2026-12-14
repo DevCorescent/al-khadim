@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { Spinner, TableSkeleton } from '@/components/ui/Loaders';
 import toast from 'react-hot-toast';
 import Link from 'next/link';
 import { Building2, Mail, Phone, Briefcase, MessageSquare, ChevronDown, ChevronUp, CheckCircle, XCircle, Clock, Eye, ExternalLink } from 'lucide-react';
@@ -51,7 +52,7 @@ export default function ProfileRequestsPage() {
       </div>
 
       {/* Stats strip */}
-      <div className="grid grid-cols-4 gap-3 mb-6">
+      <div data-tour="profile-requests-stats" className="grid grid-cols-4 gap-3 mb-6">
         {[
           { label: 'Total', key: 'ALL', color: 'text-gray-700', bg: 'bg-gray-50 border-gray-200' },
           { label: 'New', key: 'NEW', color: 'text-blue-700', bg: 'bg-blue-50 border-blue-200' },
@@ -60,27 +61,27 @@ export default function ProfileRequestsPage() {
         ].map(({ label, key, color, bg }) => (
           <button key={key} onClick={() => setFilter(key)}
             className={`border rounded-2xl p-4 text-left transition-all ${bg} ${filter === key ? 'ring-2 ring-primary-300' : ''}`}>
-            <p className={`text-2xl font-bold ${color}`}>{counts[key] || 0}</p>
+            <p className={`text-2xl font-bold ${color}`}>{isLoading ? '–' : counts[key] || 0}</p>
             <p className="text-xs text-gray-500 font-semibold mt-0.5">{label}</p>
           </button>
         ))}
       </div>
 
       {/* Filter tabs */}
-      <div className="flex gap-2 mb-4 flex-wrap">
+      <div data-tour="profile-requests-filters" className="flex gap-2 mb-4 flex-wrap">
         {(['ALL', ...STATUSES] as string[]).map(s => (
           <button key={s} onClick={() => setFilter(s)}
             className={`text-xs font-semibold px-3 py-1.5 rounded-full border transition-all ${
               filter === s ? 'bg-primary-400 text-white border-primary-400' : 'bg-white text-gray-600 border-gray-200 hover:border-primary-300'
             }`}>
-            {s === 'ALL' ? `All (${counts.ALL || 0})` : s}
+            {s === 'ALL' ? `All (${isLoading ? '–' : counts.ALL || 0})` : s}
           </button>
         ))}
       </div>
 
-      {isLoading && <div className="text-center py-12 text-gray-400">Loading…</div>}
+      {isLoading && <TableSkeleton rows={5} cols={4} header={false} />}
 
-      <div className="space-y-3">
+      <div data-tour="profile-requests-list" className="space-y-3">
         {filtered.map((r: any) => (
           <div key={r.id} className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
             {/* Card header */}
@@ -109,7 +110,7 @@ export default function ProfileRequestsPage() {
                   {r.status}
                 </span>
                 <span className="text-xs text-gray-400 hidden sm:block">{new Date(r.createdAt).toLocaleDateString('en-AE', { day: 'numeric', month: 'short' })}</span>
-                <button onClick={() => setExpanded(expanded === r.id ? null : r.id)}
+                <button data-tour="profile-request-expand" onClick={() => setExpanded(expanded === r.id ? null : r.id)}
                   className="w-7 h-7 flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 transition-colors">
                   {expanded === r.id ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                 </button>
@@ -170,7 +171,7 @@ export default function ProfileRequestsPage() {
                 )}
 
                 {/* Admin notes + status update */}
-                <div className="bg-white rounded-xl border border-gray-100 p-4 space-y-3">
+                <div data-tour="profile-request-actions" className="bg-white rounded-xl border border-gray-100 p-4 space-y-3">
                   <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Admin Actions</p>
                   <textarea
                     className="input text-sm h-20 resize-none w-full"
@@ -187,6 +188,7 @@ export default function ProfileRequestsPage() {
                             ? (STATUS_STYLES[s] || 'bg-gray-100 text-gray-600 border-gray-200') + ' ring-2 ring-offset-1 ring-primary-300'
                             : 'bg-white text-gray-600 border-gray-200 hover:border-primary-300 hover:text-primary-600'
                         }`}>
+                        {updateMutation.isPending && updateMutation.variables?.id === r.id && updateMutation.variables?.status === s && <Spinner size={10} className="mr-1 align-middle" />}
                         {s === 'NEW' && <Clock size={10} className="inline mr-1" />}
                         {s === 'CONNECTED' && <CheckCircle size={10} className="inline mr-1" />}
                         {s === 'REJECTED' && <XCircle size={10} className="inline mr-1" />}

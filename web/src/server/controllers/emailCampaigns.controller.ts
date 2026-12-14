@@ -8,8 +8,13 @@ import { pagination, pickFields } from '../validate';
 import { sendMail } from '../utils/mailer';
 import {
   filterMeta as getFilterMeta,
-  previewCampaignAudience, resolveCampaignAudience,
+  previewCampaignAudience, resolveCampaignAudience, validateAudiences, audiencesOf, RESOLVERS,
+  type AudienceRecipient,
 } from '../utils/audienceQuery';
+import { emailAssetBase, getEmailTheme } from '../utils/emailTheme';
+import { ensureDocument, instrumentHtml, withUnsubscribeFooter } from '../automation/instrument';
+import { newTrackingToken, unsubscribePageUrl } from '../automation/links';
+import type { EmailTheme } from '@/lib/email/theme';
 
 // Prisma rejects a literal `null` for a nullable Json column; DbNull stores SQL NULL.
 const jsonOrDbNull = (v: any) => (v === null ? Prisma.DbNull : v);
@@ -24,8 +29,34 @@ const TARGET_MODES = ['FILTER', 'GROUP', 'CUSTOM'];
 /** Body fields a client may set on create/update; status/counts/createdBy are server-managed. */
 const WRITABLE_FIELDS = [
   'name', 'templateId', 'subject', 'html', 'design', 'module',
-  'targetMode', 'recipientType', 'filters', 'groupId', 'customRecipients',
+  'targetMode', 'recipientType', 'filters', 'groupId', 'customRecipients', 'audiences',
 ] as const;
+
+/**
+ * Renders one recipient's copy of a campaign: merge tags (per-recipient vars),
+ * branded frame, unsubscribe footer and — when a tracking token is given —
+ * click/open tracking.
+ */
+function renderForRecipient(
+  campaign: { subject: string; html: string },
+  r: AudienceRecipient,
+  theme: EmailTheme,
+  trackingToken: string | null,
+) {
+  const unsubscribeUrl = unsubscribePageUrl(r.email, trackingToken);
+  const vars = {
+    appUrl: emailAssetBase(),
+    ...(r.vars || {}),
+    name: r.vars?.name || r.name,
+    email: r.email,
+    unsubscribeUrl,
+  };
+  const subject = renderSubject(campaign.subject, vars);
+  let html = ensureDocument(render(campaign.html, vars), theme, subject);
+  html = withUnsubscribeFooter(html, unsubscribeUrl, theme);
+  if (trackingToken) html = instrumentHtml(html, trackingToken);
+  return { subject, html };
+}
 
 /** Refresh sentCount/failedCount/status from the fanned-out ScheduledEmail rows. */
 async function syncCampaignStatus(campaignId: string) {
@@ -54,10 +85,10 @@ async function syncCampaignStatus(campaignId: string) {
 /* ── Audience preview (live count + sample, no persistence) ── */
 export const audiencePreview = handler(async (req) => {
   await requirePermission(req, 'emails', 'view');
-  const { targetMode = 'FILTER', recipientType, filters, groupId, customRecipients, page, limit } = (await body(req)) || {};
+  const { targetMode = 'FILTER', recipientType, filters, groupId, customRecipients, audiences, page, limit } = (await body(req)) || {};
   try {
     const result = await previewCampaignAudience(
-      { targetMode, recipientType, filters, groupId, customRecipients },
+      { targetMode, recipientType, filters, groupId, customRecipients, audiences },
       { page, limit }
     );
     return json(result);
@@ -124,21 +155,58 @@ export const get = handler<{ id: string }>(async (req, { params }) => {
   });
   if (!campaign) return json({ error: 'Campaign not found' }, 404);
 
-  const [breakdown, emails, emailsTotal] = await Promise.all([
+  const q = query(req);
+  const emailWhere: any = { campaignId: campaign.id };
+  if (q.filter === 'opened') emailWhere.openedAt = { not: null };
+  else if (q.filter === 'clicked') emailWhere.clickedAt = { not: null };
+  else if (q.filter === 'failed') emailWhere.status = 'FAILED';
+  else if (q.filter === 'not_opened') { emailWhere.openedAt = null; emailWhere.status = 'SENT'; }
+  if (q.search) emailWhere.OR = [
+    { to: { contains: String(q.search), mode: 'insensitive' } },
+    { recipientName: { contains: String(q.search), mode: 'insensitive' } },
+  ];
+
+  const [breakdown, emails, emailsTotal, opened, clicked, totals, unsubscribes] = await Promise.all([
     (prisma.scheduledEmail.groupBy as any)({ by: ['status'], where: { campaignId: campaign.id }, _count: true }) as Promise<any[]>,
     prisma.scheduledEmail.findMany({
-      where: { campaignId: campaign.id },
-      select: { id: true, to: true, recipientName: true, status: true, error: true, sentAt: true },
+      where: emailWhere,
+      select: {
+        id: true, to: true, recipientName: true, status: true, error: true, sentAt: true,
+        openCount: true, openedAt: true, clickCount: true, clickedAt: true,
+      },
       skip,
       take: limit,
       orderBy: { createdAt: 'asc' },
     }),
-    prisma.scheduledEmail.count({ where: { campaignId: campaign.id } }),
+    prisma.scheduledEmail.count({ where: emailWhere }),
+    prisma.scheduledEmail.count({ where: { campaignId: campaign.id, openedAt: { not: null } } }),
+    prisma.scheduledEmail.count({ where: { campaignId: campaign.id, clickedAt: { not: null } } }),
+    prisma.scheduledEmail.aggregate({ where: { campaignId: campaign.id }, _sum: { openCount: true, clickCount: true } }),
+    prisma.emailSuppression.count({ where: { source: `campaign:${campaign.id}` } }),
   ]);
+  const counts = Object.fromEntries(breakdown.map((b) => [b.status, b._count]));
+  const sent = counts.SENT || 0;
+  const pct = (n: number) => (sent ? Math.round((n / sent) * 1000) / 10 : 0);
 
   return json({
     ...campaign,
+    audiences: audiencesOf(campaign.filters),
     recipientBreakdown: breakdown.map((b) => ({ status: b.status, _count: b._count })),
+    stats: {
+      total: campaign.totalRecipients,
+      sent,
+      failed: counts.FAILED || 0,
+      pending: counts.PENDING || 0,
+      skipped: counts.CANCELLED || 0,
+      uniqueOpens: opened,
+      uniqueClicks: clicked,
+      totalOpens: totals._sum.openCount || 0,
+      totalClicks: totals._sum.clickCount || 0,
+      openRate: pct(opened),
+      clickRate: pct(clicked),
+      clickToOpenRate: opened ? Math.round((clicked / opened) * 1000) / 10 : 0,
+      unsubscribes,
+    },
     scheduledEmails: { data: emails, total: emailsTotal, page, limit },
   });
 });
@@ -155,7 +223,7 @@ function badRequest(message: string) {
  * belong to the *other* modes so a campaign never retains stale
  * groupId/customRecipients/recipientType+filters from a previous edit.
  */
-async function buildTargetingData(targetMode: any, { recipientType, filters, groupId, customRecipients }: any) {
+async function buildTargetingData(targetMode: any, { recipientType, filters, groupId, customRecipients, audiences }: any) {
   if (!TARGET_MODES.includes(targetMode)) throw badRequest(`targetMode must be one of ${TARGET_MODES.join(', ')}`);
   if (targetMode === 'GROUP') {
     if (!groupId) throw badRequest('groupId is required for GROUP targeting');
@@ -172,7 +240,17 @@ async function buildTargetingData(targetMode: any, { recipientType, filters, gro
     if (invalid) throw badRequest('Every custom recipient needs an email (and an optional name string)');
     return { targetMode, customRecipients, recipientType: null, filters: Prisma.DbNull, groupId: null };
   }
-  // FILTER (default)
+  // FILTER (default) — several audiences (stored as filters.audiences) …
+  const multi = Array.isArray(audiences) ? audiences : audiencesOf(filters);
+  if (multi) {
+    const list = validateAudiences(multi);
+    const firstEnumType = list.find((a) => RESOLVERS[a.type])?.type || null;
+    return {
+      targetMode: 'FILTER', recipientType: list.length === 1 ? firstEnumType : null,
+      filters: { audiences: list }, groupId: null, customRecipients: Prisma.DbNull,
+    };
+  }
+  // … or the legacy single recipientType + filters.
   if (!recipientType) throw badRequest('recipientType is required for FILTER targeting');
   if (!RECIPIENT_TYPES.includes(recipientType)) throw badRequest(`recipientType must be one of ${RECIPIENT_TYPES.join(', ')}`);
   if (filters !== undefined && filters !== null && (typeof filters !== 'object' || Array.isArray(filters))) {
@@ -201,14 +279,14 @@ export const create = handler(async (req) => {
   const fields: Record<string, any> = pickFields((await body(req)) || {}, WRITABLE_FIELDS);
   const {
     name, templateId, subject, html, design, module,
-    targetMode = 'FILTER', recipientType, filters, groupId, customRecipients,
+    targetMode = 'FILTER', recipientType, filters, groupId, customRecipients, audiences,
   } = fields;
   if (!name || !subject || !html) {
     return json({ error: 'name, subject and html are required' }, 400);
   }
   try {
     await checkContentFields(fields);
-    const targeting = await buildTargetingData(targetMode, { recipientType, filters, groupId, customRecipients });
+    const targeting = await buildTargetingData(targetMode, { recipientType, filters, groupId, customRecipients, audiences });
     const campaign = await prisma.emailCampaign.create({
       data: {
         name,
@@ -240,7 +318,7 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
   const fields: Record<string, any> = pickFields((await body(req)) || {}, WRITABLE_FIELDS);
   const {
     name, templateId, subject, html, design, module,
-    targetMode, recipientType, filters, groupId, customRecipients,
+    targetMode, recipientType, filters, groupId, customRecipients, audiences,
   } = fields;
   for (const key of ['name', 'subject', 'html'] as const) {
     if (fields[key] !== undefined && (typeof fields[key] !== 'string' || !fields[key].trim())) {
@@ -258,7 +336,7 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
   // Only recompute targeting when the request actually touches it — a plain
   // subject/html edit shouldn't require re-sending the full targeting bundle.
   const targetingTouched = targetMode !== undefined || recipientType !== undefined
-    || filters !== undefined || groupId !== undefined || customRecipients !== undefined;
+    || filters !== undefined || groupId !== undefined || customRecipients !== undefined || audiences !== undefined;
 
   try {
     await checkContentFields(fields);
@@ -269,6 +347,8 @@ export const update = handler<{ id: string }>(async (req, { params }) => {
         filters: filters !== undefined ? filters : existing.filters,
         groupId: groupId !== undefined ? groupId : existing.groupId,
         customRecipients: customRecipients !== undefined ? customRecipients : existing.customRecipients,
+        audiences: audiences !== undefined ? audiences
+          : (recipientType !== undefined || filters !== undefined) ? undefined : audiencesOf(existing.filters) || undefined,
       });
       Object.assign(data, targeting);
     }
@@ -300,18 +380,21 @@ export const sendTest = handler<{ id: string }>(async (req, { params }) => {
   const campaign = await prisma.emailCampaign.findUnique({ where: { id: params.id } });
   if (!campaign) return json({ error: 'Campaign not found' }, 404);
 
-  let sampleData: Record<string, any> = { name: 'Test User', email: 'test@example.com' };
+  // Merge tags are filled with the first real recipient's values (or
+  // placeholders), but the unsubscribe link points at the test address.
+  let sample: AudienceRecipient = { id: 'test', name: 'Test User', email: to, vars: { name: 'Test User', firstName: 'Test', companyName: 'Sample Company LLC' } };
   try {
     const preview: any = await previewCampaignAudience(campaign as any, { limit: 1 });
-    if (preview.sample?.[0]) sampleData = { name: preview.sample[0].name, email: preview.sample[0].email };
+    const first = preview.sample?.[0];
+    if (first) sample = { id: first.id, name: first.name, email: to, vars: { ...(first.vars || {}), name: first.name } };
   } catch {
-    // fall back to placeholder sampleData above
+    // fall back to placeholder sample above
   }
 
   try {
-    const subject = renderSubject(campaign.subject, sampleData);
-    const html = render(campaign.html, sampleData);
-    await sendMail({ module: campaign.module, to, subject, html });
+    const theme = await getEmailTheme();
+    const { subject, html } = renderForRecipient(campaign, sample, theme, null);
+    await sendMail({ module: campaign.module, to, subject: `[Test] ${subject}`, html, kind: 'marketing' });
     return json({ message: `Test email sent to ${to}` });
   } catch (err: any) {
     return json({ error: err.message }, 400);
@@ -342,17 +425,24 @@ async function fanOut(campaignId: string, userId: string, sendAt: Date, mode: 's
       return json({ error: 'No recipients match the current targeting' }, 400);
     }
 
-    const rows = recipients.map((r) => ({
-      module: campaign.module,
-      to: r.email,
-      subject: renderSubject(campaign.subject, { name: r.name, email: r.email }),
-      html: render(campaign.html, { name: r.name, email: r.email }),
-      sendAt,
-      campaignId: campaign.id,
-      recipientId: r.id != null ? String(r.id) : null,
-      recipientName: r.name ?? null,
-      createdBy: userId,
-    }));
+    const theme = await getEmailTheme();
+    const rows = recipients.map((r) => {
+      const trackingToken = newTrackingToken();
+      const { subject, html } = renderForRecipient(campaign, r, theme, trackingToken);
+      return {
+        module: campaign.module,
+        to: r.email,
+        subject,
+        html,
+        sendAt,
+        campaignId: campaign.id,
+        recipientId: r.id != null ? String(r.id) : null,
+        recipientName: r.vars?.name || r.name || null,
+        createdBy: userId,
+        kind: 'marketing',
+        trackingToken,
+      };
+    });
 
     const finalData: any = mode === 'send'
       ? { status: 'SENDING', totalRecipients: recipients.length }
@@ -364,9 +454,11 @@ async function fanOut(campaignId: string, userId: string, sendAt: Date, mode: 's
         data: finalData,
       });
       if (claimed.count === 0) return null;
-      await tx.scheduledEmail.createMany({ data: rows });
+      for (let i = 0; i < rows.length; i += 500) {
+        await tx.scheduledEmail.createMany({ data: rows.slice(i, i + 500) });
+      }
       return tx.emailCampaign.findUnique({ where: { id: campaign.id } });
-    }, { timeout: 60_000 });
+    }, { timeout: 180_000 });
     if (!updated) return json({ error: notDraft }, 400);
     return json(updated);
   } catch (err: any) {

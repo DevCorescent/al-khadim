@@ -37,6 +37,12 @@ const prisma = new PrismaClient({
 
 // A single admin account with full access (SUPER_ADMIN is required for AI settings,
 // custom roles and deleting users). Further staff are created from /admin/users.
+// Production must never be seeded with the well-known development password.
+if (process.env.NODE_ENV === 'production' && (!process.env.SEED_ADMIN_PASSWORD || process.env.SEED_ADMIN_PASSWORD === 'Admin@123' || process.env.SEED_ADMIN_PASSWORD.length < 12)) {
+  console.error('Refusing to seed in production: set SEED_ADMIN_PASSWORD (12+ characters, not the default).');
+  process.exit(1);
+}
+
 const STAFF = [
   {
     name: 'Admin',

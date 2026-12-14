@@ -5,5 +5,16 @@ node_modules
 /src/generated/prisma
 /uploads
 !.env.example
+!.env.production.example
 /.next-test
 /.next-build
+
+# iCloud: keep generated folders out of sync
+*.nosync
+.next
+
+# Local data backups written by maintenance scripts
+*-backup-*.json
+
+# Local build-check folders and backups
+/.next-*/

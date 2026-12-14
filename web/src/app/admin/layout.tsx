@@ -6,7 +6,9 @@ import AdminSidebar from '@/components/admin/AdminSidebar';
 import AdminHeader from '@/components/admin/AdminHeader';
 import AdminBottomNav from '@/components/admin/AdminBottomNav';
 import { NoAccess } from '@/components/admin/RequirePermission';
+import { FullPageLoader } from '@/components/ui/Loaders';
 import { canViewPath, firstAccessiblePath } from '@/lib/permissions';
+import { maybeStartWelcomeTour } from '@/components/admin/help/welcome';
 
 const COLLAPSE_KEY = 'admin-sidebar-collapsed';
 
@@ -36,6 +38,13 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     if (home) router.replace(home);
   }, [_hasHydrated, isAuthenticated, pathname, user, router]);
 
+  // First visit to the dashboard: offer the short welcome tour once per user per device.
+  useEffect(() => {
+    if (_hasHydrated && isAuthenticated && user?.id && pathname === '/admin' && canViewPath(user, '/admin')) {
+      maybeStartWelcomeTour(user.id, { delayMs: 1200 });
+    }
+  }, [_hasHydrated, isAuthenticated, user, pathname]);
+
   useEffect(() => {
     try {
       setCollapsed(localStorage.getItem(COLLAPSE_KEY) === 'true');
@@ -51,17 +60,14 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   }
 
   if (!_hasHydrated) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="w-8 h-8 border-2 border-primary-400 border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
+    return <FullPageLoader label="Loading your console…" />;
   }
 
-  if (!isAuthenticated) return null;
+  if (!isAuthenticated) return <FullPageLoader label="Redirecting to sign in…" />;
 
   return (
-    <div className="flex h-screen overflow-hidden" style={{background:'#f4f5f7'}}>
+    <div className="isolate flex h-screen overflow-hidden" style={{ background: 'linear-gradient(160deg, #F4F7F7 0%, #F7F5F0 100%)' }}>
+      <div aria-hidden className="portal-ambient"><span /></div>
       <AdminSidebar
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}

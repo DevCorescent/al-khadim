@@ -3,8 +3,10 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { useCan } from '@/lib/auth';
 import toast from 'react-hot-toast';
 import IndustryTrackingSection, { TrackingSection, TrackingField } from '@/components/IndustryTrackingSection';
+import { PageSkeleton, Spinner } from '@/components/ui/Loaders';
 import {
   ArrowLeft, Plus, Trash2, ChevronUp, ChevronDown, ChevronRight, Save, Eye,
 } from 'lucide-react';
@@ -67,6 +69,7 @@ export default function IndustryTemplatePage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const qc = useQueryClient();
+  const canEdit = useCan()('settings', 'edit');
   const [sections, setSections] = useState<TrackingSection[]>([]);
   const [openSection, setOpenSection] = useState<number | null>(0);
   const [loaded, setLoaded] = useState(false);
@@ -142,7 +145,7 @@ export default function IndustryTemplatePage() {
     }));
   }
 
-  if (isLoading || !loaded) return <div className="p-8 text-center text-gray-400 text-sm">Loading…</div>;
+  if (isLoading || !loaded) return <PageSkeleton variant="form" />;
   if (!industry) return <div className="p-8 text-center text-red-500">Industry not found</div>;
 
   return (
@@ -159,9 +162,11 @@ export default function IndustryTemplatePage() {
           </h1>
           <p className="text-xs text-gray-400 mt-1">Build the SOP/KPI checklist sections/fields shown in the Industry Tracking tab for this industry.</p>
         </div>
+{canEdit && (
         <button onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending} className="btn-primary text-sm py-2 px-4 disabled:opacity-50 flex items-center gap-2">
-          <Save size={14} /> {saveMutation.isPending ? 'Saving…' : 'Save Template'}
+          {saveMutation.isPending ? <Spinner size={14} onDark /> : <Save size={14} />} {saveMutation.isPending ? 'Saving…' : 'Save Template'}
         </button>
+        )}
       </div>
 
       <div className="space-y-3">
@@ -224,10 +229,10 @@ export default function IndustryTemplatePage() {
         </button>
       </div>
 
-      {sections.length > 0 && (
+      {canEdit && sections.length > 0 && (
         <div className="flex justify-end mt-5">
           <button onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending} className="btn-primary text-sm py-2.5 px-5 disabled:opacity-50 flex items-center gap-2">
-            <Save size={14} /> {saveMutation.isPending ? 'Saving…' : 'Save Template'}
+            {saveMutation.isPending ? <Spinner size={14} onDark /> : <Save size={14} />} {saveMutation.isPending ? 'Saving…' : 'Save Template'}
           </button>
         </div>
       )}

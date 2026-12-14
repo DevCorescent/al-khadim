@@ -2,6 +2,7 @@
 import crypto from 'crypto';
 import { prisma } from '@/lib/prisma';
 import { requirePermission } from '../permissions';
+import { revokeAllSessions } from '../sessions';
 import { body, handler, json, query } from '../http';
 import { INVITE_EXPIRY_DAYS, sendInviteEmail } from '../utils/clientPortalMail';
 
@@ -100,6 +101,7 @@ export const toggleActive = handler<{ id: string }>(async (req, { params }) => {
     where: { id: target.id },
     data: { isActive: !target.isActive },
   });
+  if (!updated.isActive) await revokeAllSessions('client', updated.id, 'deactivated');
   return json({ id: updated.id, isActive: updated.isActive });
 });
 
@@ -134,6 +136,7 @@ export const remove = handler<{ id: string }>(async (req, { params }) => {
   if (!target) return json({ error: 'Portal user not found' }, 404);
   try {
     await prisma.clientUser.delete({ where: { id: target.id } });
+    await revokeAllSessions('client', target.id, 'deleted');
     return json({ message: 'Portal user removed' });
   } catch (err: any) {
     // e.g. the user already responded to profile shares / requested jobs

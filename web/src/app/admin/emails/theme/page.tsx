@@ -2,14 +2,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { Loader2, RotateCcw, Save } from 'lucide-react';
+import { RotateCcw, Save } from 'lucide-react';
 import api from '@/lib/api';
+import { useCan } from '@/lib/auth';
 import { FieldList } from '@/components/admin/site-builder/fields';
 import type { Field } from '@/lib/homepage/schema';
 import { DEFAULT_EMAIL_THEME, EMAIL_FONTS, normalizeEmailTheme, type EmailTheme } from '@/lib/email/theme';
 import { newEmailBlock, type EmailDesign } from '@/lib/email/blocks';
 import { renderEmail } from '@/lib/email/render';
 import ScaledEmailFrame from '@/components/admin/email/builder/ScaledEmailFrame';
+import { Skeleton, Spinner } from '@/components/ui/Loaders';
 
 const h = (label: string, hint?: string): Field => ({ key: `__${label}`, type: 'heading', label, hint });
 const FONT_OPTIONS = EMAIL_FONTS.map(f => ({ value: f.value, label: f.label }));
@@ -21,7 +23,7 @@ const FIELDS: Field[] = [
   { key: 'logoUrl', type: 'image', label: 'Logo', hint: 'Square PNG works best. Shown at the width below.' },
   { key: 'logoWidth', type: 'number', label: 'Logo width (px)', min: 24, max: 160 },
   { key: 'headerStyle', type: 'select', label: 'Header style', options: [{ value: 'band', label: 'Brand band' }, { value: 'light', label: 'Light' }, { value: 'minimal', label: 'Logo only' }] },
-  { key: 'showFlagStripe', type: 'toggle', label: 'UAE flag stripe under the header' },
+  { key: 'showFlagStripe', type: 'toggle', label: 'Gold accent stripe under the header' },
   h('Colours'),
   { key: 'primary', type: 'color', label: 'Brand colour', hint: 'Header band, buttons, links' },
   { key: 'accent', type: 'color', label: 'Accent colour', hint: 'Tagline, highlights, gold buttons' },
@@ -67,6 +69,7 @@ const SAMPLE: EmailDesign = {
 
 export default function EmailThemePage() {
   const qc = useQueryClient();
+  const canEdit = useCan()('emails', 'edit');
   const { data, isLoading } = useQuery({
     queryKey: ['email-theme'],
     queryFn: () => api.get('/emails/theme').then(r => r.data as { theme: EmailTheme; assetBase: string }),
@@ -93,7 +96,20 @@ export default function EmailThemePage() {
     }
   }
 
-  if (isLoading || !theme) return <div className="p-10 text-center text-sm text-gray-400"><Loader2 size={16} className="animate-spin inline mr-2" />Loading…</div>;
+  if (isLoading || !theme) return (
+    <div role="status" aria-label="Loading theme" className="space-y-4">
+      <div className="flex items-end gap-3">
+        <div className="mr-auto space-y-2"><Skeleton className="h-5 w-40" /><Skeleton className="h-3 w-72 max-w-[80vw]" /></div>
+        <Skeleton className="h-9 w-24 rounded-xl hidden sm:block" /><Skeleton className="h-9 w-28 rounded-xl" />
+      </div>
+      <div className="grid lg:grid-cols-[400px_minmax(0,1fr)] gap-5 items-start">
+        <div className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4">
+          {Array.from({ length: 7 }, (_, i) => <div key={i} className="space-y-1.5"><Skeleton className="h-2.5 w-24" /><Skeleton className="h-9 rounded-xl" /></div>)}
+        </div>
+        <Skeleton className="h-[420px] lg:h-[560px] rounded-2xl" />
+      </div>
+    </div>
+  );
 
   return (
     <div className="space-y-4">
@@ -102,20 +118,22 @@ export default function EmailThemePage() {
           <h1 className="text-lg font-bold text-gray-900">Brand & theme</h1>
           <p className="text-xs text-gray-400">One look for every email: approvals, interviews, OTPs, documents and campaigns. Changes apply to all builder templates instantly.</p>
         </div>
-        <button onClick={() => setTheme(normalizeEmailTheme(DEFAULT_EMAIL_THEME))}
+        {canEdit && <>
+        <button data-tour="email-theme-defaults" onClick={() => setTheme(normalizeEmailTheme(DEFAULT_EMAIL_THEME))}
           className="flex items-center gap-1.5 text-sm font-semibold text-gray-600 border border-gray-200 bg-white px-3 py-2 rounded-xl hover:bg-gray-50">
           <RotateCcw size={14} /> Defaults
         </button>
-        <button onClick={save} disabled={!dirty || saving}
+        <button data-tour="email-theme-save" onClick={save} disabled={!dirty || saving}
           className="flex items-center gap-1.5 text-sm font-bold text-white bg-primary-400 hover:bg-primary-500 px-4 py-2 rounded-xl disabled:opacity-50">
-          {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} Save theme
+          {saving ? <Spinner size={14} onDark /> : <Save size={14} />} {saving ? 'Saving…' : 'Save theme'}
         </button>
+        </>}
       </div>
       <div className="grid lg:grid-cols-[400px_minmax(0,1fr)] gap-5 items-start">
-        <div className="bg-white rounded-2xl border border-gray-200 p-5">
+        <div data-tour="email-theme-fields" className="bg-white rounded-2xl border border-gray-200 p-5">
           <FieldList fields={FIELDS} value={theme} onChange={v => setTheme(normalizeEmailTheme(v))} />
         </div>
-        <div className="lg:sticky lg:top-4 rounded-2xl border border-gray-200 bg-[#E9ECEE] p-3 overflow-y-auto lg:max-h-[calc(100vh-120px)] min-w-0">
+        <div data-tour="email-theme-preview" className="lg:sticky lg:top-4 rounded-2xl border border-gray-200 bg-[#E9ECEE] p-3 overflow-y-auto lg:max-h-[calc(100vh-120px)] min-w-0">
           <ScaledEmailFrame srcDoc={html} width={theme.contentWidth + 80} title="Theme preview" />
         </div>
       </div>

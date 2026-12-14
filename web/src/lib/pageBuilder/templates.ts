@@ -4,7 +4,8 @@
  */
 import { newColumn, newNode, newSection } from './doc';
 import { SECTION_DEF } from './elements';
-import type { PBNode, StyleProps } from './types';
+import type { PBNode, PageSettings, StyleProps } from './types';
+import { SAMPLE_SERVICE, buildServiceDoc, buildServicesIndexDoc } from './serviceTemplate';
 
 const el = (type: string, props: Record<string, any> = {}, desktop?: StyleProps, extra: Partial<PBNode> = {}): PBNode => {
   const n = newNode(type, props);
@@ -185,6 +186,22 @@ export const BLOCK_TEMPLATES: BlockTemplate[] = [
     ]], { pattern: 'arabesque' }, darkBg),
   },
   {
+    id: 'service-bento', label: 'Services — bento', category: 'Services', description: 'All published service pages as a photo mosaic',
+    build: () => sec([100], [[...intro('Our services', 'Find the *right service*'), el('services', { layout: 'bento', limit: 24, excludeCurrent: false, gap: 18 }, { mt: '24' })]]),
+  },
+  {
+    id: 'service-cards', label: 'Services — icon cards', category: 'Services', description: 'Service pages as icon cards with highlights',
+    build: () => sec([100], [[...intro('What we do', 'Services built around *your people*'), el('services', { layout: 'cards', showHighlights: true, excludeCurrent: false }, { mt: '24' })]], {}, sandBg),
+  },
+  {
+    id: 'service-related', label: 'Related services', category: 'Services', description: 'Three other services (hides the current one)',
+    build: () => sec([100], [[...intro('Explore more', 'Services that work *together*'), el('services', { layout: 'image', limit: 3, cols: '3', colsTablet: '3', aspect: '16/9', hoverFx: 'tilt', ctaLabel: 'View all services' }, { mt: '24' })]], {}, sandBg),
+  },
+  {
+    id: 'service-list', label: 'Services — numbered list', category: 'Services', description: 'Every service as a compact, numbered row',
+    build: () => sec([100], [[...intro('At a glance', 'Compare our services'), el('services', { layout: 'list', limit: 24, excludeCurrent: false, card: 'bordered', linkLabel: '' }, { mt: '24', maxWidth: '980', ml: 'auto', mr: 'auto' })]]),
+  },
+  {
     id: 'ticker', label: 'Ticker band', category: 'Content', description: 'Scrolling list of services',
     build: () => sec([100], [[el('ticker', {}, { color: '#ffffff' })]], { width: 'full' }, { bgType: 'color', bgColor: 'primary', pt: '0', pb: '0', pl: '0', pr: '0' }, { pt: '0', pb: '0', pl: '0', pr: '0' }),
   },
@@ -194,10 +211,12 @@ export const BLOCK_BY_ID = Object.fromEntries(BLOCK_TEMPLATES.map(b => [b.id, b]
 
 const build = (...ids: string[]) => ids.map(id => BLOCK_BY_ID[id].build());
 
-export interface PageTemplate { id: string; label: string; description: string; build: () => PBNode[] }
+export interface PageTemplate { id: string; label: string; description: string; build: () => PBNode[]; settings?: () => Partial<PageSettings> }
 
 export const PAGE_TEMPLATES: PageTemplate[] = [
   { id: 'blank', label: 'Blank page', description: 'Start from an empty canvas', build: () => [] },
+  { id: 'service', label: 'Service page', description: 'Arched hero, overview, inclusions, process, FAQs, related services and an enquiry form — lives at /services/…', build: () => buildServiceDoc(SAMPLE_SERVICE).sections, settings: () => buildServiceDoc(SAMPLE_SERVICE).settings },
+  { id: 'servicesIndex', label: 'Services overview', description: 'The /services page: hero, bento of all services, comparison list and process', build: () => buildServicesIndexDoc().sections, settings: () => buildServicesIndexDoc().settings },
   { id: 'landing', label: 'Landing page', description: 'Hero, logos, features, stats, testimonials, FAQ and CTA', build: () => build('hero-centered', 'logos', 'features-grid', 'image-text', 'stats-band', 'testimonials', 'faq', 'cta') },
   { id: 'about', label: 'About us', description: 'Story, numbers, timeline and team', build: () => build('page-header', 'image-text', 'stats-band', 'timeline', 'team', 'cta') },
   { id: 'services', label: 'Services', description: 'Service grid, tabs, process, pricing and FAQ', build: () => build('hero-split', 'features-grid', 'process', 'pricing', 'faq', 'cta') },

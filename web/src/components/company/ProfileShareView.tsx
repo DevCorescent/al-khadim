@@ -4,6 +4,7 @@ import { FileText, Download, Eye, Star, XCircle, Calendar, Lock, ExternalLink, V
 import { SHAREABLE_FIELD_GROUPS } from '@/lib/shareableFields';
 import YouTubeEmbed from '@/components/YouTubeEmbed';
 import { isValidYouTubeUrl } from '@/lib/youtube';
+import { Spinner } from '@/components/ui/Loaders';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
 
@@ -72,11 +73,15 @@ interface Props {
   onView?: (docId: string, title: string, mimeType?: string | null) => void;
   onRespond?: (action: 'SHORTLIST' | 'REJECT' | 'REQUEST_INTERVIEW', reason?: string, preferredAt?: string, interviewerEmails?: string) => Promise<void> | void;
   responding?: boolean;
+  /** Id of the document currently being downloaded, to show a spinner on its button. */
+  downloadingId?: string | null;
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export default function ProfileShareView({ data, mode, onDownload, onView, onRespond, responding }: Props) {
+export default function ProfileShareView({ data, mode, onDownload, onView, onRespond, responding, downloadingId }: Props) {
+  /** Which decision is being sent, so only that button shows a spinner. */
+  const [lastAction, setLastAction] = useState<null | 'SHORTLIST' | 'REJECT' | 'REQUEST_INTERVIEW'>(null);
   const [reasonOpen, setReasonOpen] = useState<null | 'REJECT' | 'REQUEST_INTERVIEW'>(null);
   const [reason, setReason] = useState('');
   const [preferredAt, setPreferredAt] = useState('');
@@ -102,6 +107,8 @@ export default function ProfileShareView({ data, mode, onDownload, onView, onRes
       setReasonOpen(action);
       return;
     }
+    if (responding) return;
+    setLastAction(action);
     if (action === 'REQUEST_INTERVIEW') {
       if (!preferredAt || !interviewerEmailsValid) return;
       onRespond?.(action, reason || undefined, new Date(preferredAt).toISOString(), parsedInterviewerEmails.join(','));
@@ -211,10 +218,11 @@ export default function ProfileShareView({ data, mode, onDownload, onView, onRes
                       )}
                       <button
                         onClick={() => onDownload?.(d.id, d.title)}
+                        disabled={downloadingId === d.id}
                         title={`Download ${d.filename || d.title}`}
-                        className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 hover:text-gray-900 border border-gray-200 hover:border-gray-400 rounded-full px-3 py-1.5 transition-colors shrink-0"
+                        className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 hover:text-gray-900 border border-gray-200 hover:border-gray-400 rounded-full px-3 py-1.5 transition-colors shrink-0 disabled:opacity-60"
                       >
-                        <Download size={13} /> <span className="hidden sm:inline">Download</span>
+                        {downloadingId === d.id ? <Spinner size={13} /> : <Download size={13} />} <span className="hidden sm:inline">Download</span>
                       </button>
                     </div>
                   );
@@ -266,17 +274,17 @@ export default function ProfileShareView({ data, mode, onDownload, onView, onRes
               <div className="flex flex-wrap gap-2 mb-3">
                 {data.status !== 'SHORTLISTED' && <button onClick={() => submitRespond('SHORTLIST')} disabled={responding}
                   className="flex items-center gap-1.5 bg-emerald-500 text-white text-sm font-bold px-4 py-2 rounded-xl hover:bg-emerald-600 transition-colors disabled:opacity-50">
-                  <Star size={14} /> Shortlist
+                  {responding && lastAction === 'SHORTLIST' ? <Spinner size={14} onDark /> : <Star size={14} />} Shortlist
                 </button>}
                 {!interviewRequested && !interviewScheduled && !data.interviewLocked && (
                   <button onClick={() => submitRespond('REQUEST_INTERVIEW')} disabled={responding}
                     className="flex items-center gap-1.5 bg-amber-500 text-white text-sm font-bold px-4 py-2 rounded-xl hover:bg-amber-600 transition-colors disabled:opacity-50">
-                    <Calendar size={14} /> Request Interview
+                    {responding && lastAction === 'REQUEST_INTERVIEW' ? <Spinner size={14} onDark /> : <Calendar size={14} />} Request Interview
                   </button>
                 )}
                 <button onClick={() => submitRespond('REJECT')} disabled={responding}
                   className="flex items-center gap-1.5 bg-gray-100 text-gray-600 text-sm font-bold px-4 py-2 rounded-xl hover:bg-red-50 hover:text-red-600 transition-colors disabled:opacity-50">
-                  <XCircle size={14} /> Reject
+                  {responding && lastAction === 'REJECT' ? <Spinner size={14} /> : <XCircle size={14} />} Reject
                 </button>
               </div>
               {data.interviewLocked && (
@@ -303,7 +311,7 @@ export default function ProfileShareView({ data, mode, onDownload, onView, onRes
                     value={reason} onChange={e => setReason(e.target.value)} />
                   <div className="flex gap-2">
                     <button onClick={() => submitRespond('REQUEST_INTERVIEW')} disabled={responding || !preferredAt || !interviewerEmailsValid}
-                      className="btn-primary text-sm px-4 disabled:opacity-50">{responding ? 'Sending…' : 'Confirm Request'}</button>
+                      className="btn-primary text-sm px-4 disabled:opacity-50">{responding ? <><Spinner size={14} onDark /> Sending…</> : 'Confirm Request'}</button>
                     <button onClick={() => { setReasonOpen(null); setPreferredAt(''); setReason(''); setInterviewerEmails(''); }} className="text-xs text-gray-400 hover:text-gray-600 px-2">Cancel</button>
                   </div>
                 </div>
@@ -313,7 +321,7 @@ export default function ProfileShareView({ data, mode, onDownload, onView, onRes
                   <input className="input flex-1 text-sm" placeholder="Reason for rejecting (optional)"
                     value={reason} onChange={e => setReason(e.target.value)} />
                   <button onClick={() => submitRespond('REJECT')} disabled={responding}
-                    className="btn-primary text-sm px-4">{responding ? 'Sending…' : 'Confirm'}</button>
+                    className="btn-primary text-sm px-4 disabled:opacity-50">{responding ? <><Spinner size={14} onDark /> Sending…</> : 'Confirm'}</button>
                 </div>
               )}
             </div>

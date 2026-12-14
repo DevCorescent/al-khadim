@@ -19,7 +19,7 @@ export function Accordion({ node, p }: ElProps) {
   }).replace(/</g, '\\u003c') : '', [p.faqSchema, items]);
 
   const itemStyle = (isOpen: boolean): React.CSSProperties =>
-    style === 'separated' ? { background: '#fff', color: 'rgb(var(--hp-text))', borderRadius: 14, border: `1px solid ${isOpen ? active : 'var(--pb-line)'}`, boxShadow: isOpen ? '0 18px 40px -26px rgba(6,30,38,.35)' : undefined }
+    style === 'separated' ? { background: '#fff', color: 'rgb(var(--hp-text))', borderRadius: 14, border: `1px solid ${isOpen ? active : 'var(--pb-line)'}`, boxShadow: isOpen ? '0 18px 40px -26px rgba(8,21,32,.35)' : undefined }
       : style === 'bordered' ? { borderBottom: '1px solid var(--pb-line)' }
         : style === 'filled' ? { background: isOpen ? 'color-mix(in srgb, rgb(var(--hp-primary)) 7%, transparent)' : 'var(--pb-faint)', borderRadius: 12 }
           : { borderBottom: '1px solid var(--pb-line)' };
@@ -175,9 +175,9 @@ const NETWORKS: Record<string, { Icon: any; color: string; label: string }> = {
   youtube: { Icon: Youtube, color: '#FF0000', label: 'YouTube' },
   tiktok: { Icon: Music2, color: '#111111', label: 'TikTok' },
   whatsapp: { Icon: MessageCircle, color: '#25D366', label: 'WhatsApp' },
-  email: { Icon: Mail, color: '#0F5468', label: 'Email' },
-  phone: { Icon: Phone, color: '#0F5468', label: 'Phone' },
-  website: { Icon: Globe, color: '#0F5468', label: 'Website' },
+  email: { Icon: Mail, color: '#102638', label: 'Email' },
+  phone: { Icon: Phone, color: '#102638', label: 'Phone' },
+  website: { Icon: Globe, color: '#102638', label: 'Website' },
 };
 
 export function Social({ p }: ElProps) {

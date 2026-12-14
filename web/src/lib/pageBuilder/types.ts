@@ -68,7 +68,43 @@ export interface PBNode {
   children?: PBNode[];
 }
 
+/**
+ * What a page is. Service pages live at /services/<slug> and feed the
+ * "Service cards" element and the services overview; the services index is
+ * the page shown at /services.
+ */
+export type PageKind = 'page' | 'service' | 'servicesIndex';
+export const PAGE_KINDS: [PageKind, string][] = [['page', 'Standard page'], ['service', 'Service page'], ['servicesIndex', 'Services overview (/services)']];
+
+/** How a service page presents itself in listings, menus and "related services". */
+export interface ServiceCard {
+  title: string;        // card title (defaults to the page title)
+  tagline: string;      // short line under the title
+  summary: string;      // 1–2 sentence description
+  icon: string;         // lucide icon name
+  image: string;        // card / hero image
+  category: string;     // e.g. "Recruitment", "Workforce", "Welfare"
+  highlights: string;   // one per line, shown as ticks on rich cards
+  badge: string;        // optional corner badge ("Popular")
+  accent: string;       // optional accent colour for the card
+  order: number;        // lower comes first
+  listed: boolean;      // show in service listings
+  featured: boolean;    // larger tile in bento layouts
+}
+
+export const DEFAULT_SERVICE: ServiceCard = {
+  title: '', tagline: '', summary: '', icon: 'Briefcase', image: '', category: '', highlights: '', badge: '', accent: '', order: 100, listed: true, featured: false,
+};
+
+export function pagePath(slug: string, kind?: PageKind | string): string {
+  if (kind === 'service') return `/services/${slug}`;
+  if (kind === 'servicesIndex') return '/services';
+  return `/${slug}`;
+}
+
 export interface PageSettings {
+  kind: PageKind;
+  service: ServiceCard;
   showNavbar: boolean;
   showFooter: boolean;
   /** Let the navbar float over the first section (for full-bleed dark heroes). */
@@ -100,6 +136,8 @@ export interface PageDoc {
 }
 
 export const DEFAULT_SETTINGS: PageSettings = {
+  kind: 'page',
+  service: { ...DEFAULT_SERVICE },
   showNavbar: true,
   showFooter: true,
   navOverlay: false,
@@ -120,6 +158,7 @@ export const RESERVED_SLUGS = [
   'about', 'admin', 'api', 'candidate', 'candidates', 'careers', 'company', 'contact', 'enquiry', 'login',
   'register', 'services', 'uploads', '_next', 'brand', 'favicon.ico', 'robots.txt', 'sitemap.xml', 'icon.png',
   'apple-icon.png', 'p', 'preview', 'page-preview', 'static', 'public', 'assets', 'index', 'home',
+  'og', 'manifest.webmanifest', 'opengraph-image',
 ];
 
 export function slugify(input: string): string {

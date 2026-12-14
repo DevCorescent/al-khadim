@@ -8,6 +8,7 @@ import { ArrowLeft, ClipboardList, FileText, Download, Eye } from 'lucide-react'
 import ProfileShareView from '@/components/company/ProfileShareView';
 import IndustryTrackingTabs from '@/components/IndustryTrackingTabs';
 import DocumentPreviewModal from '@/components/DocumentPreviewModal';
+import { PageSkeleton, Spinner } from '@/components/ui/Loaders';
 import { isViewableMime, mimeFromResponse, previewUrlFromResponse, saveResponseAsFile } from '@/lib/fileDownload';
 
 export default function CompanyShareDetailPage() {
@@ -40,6 +41,9 @@ export default function CompanyShareDetailPage() {
   /** Preview overlay state; `url` is an object URL we own and must revoke. */
   const [preview, setPreview] = useState<{ title: string; url: string | null; mimeType?: string | null; loading: boolean; download: () => void } | null>(null);
 
+  /** Document currently downloading (doc id or doc-request id), for button spinners. */
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
   function closePreview() {
     setPreview(p => {
       if (p?.url) URL.revokeObjectURL(p.url);
@@ -48,11 +52,15 @@ export default function CompanyShareDetailPage() {
   }
 
   async function handleDocDownload(reqId: string, title: string) {
+    if (downloadingId === reqId) return;
+    setDownloadingId(reqId);
     try {
       const res = await clientApi(accessToken!).get(`/api/profile-shares/mine/${shareId}/document-requests/${reqId}/download`, { responseType: 'blob' });
       saveResponseAsFile(res, title);
     } catch {
       toast.error('Failed to download document');
+    } finally {
+      setDownloadingId(null);
     }
   }
 
@@ -86,6 +94,8 @@ export default function CompanyShareDetailPage() {
   });
 
   async function handleDownload(docId: string, title: string) {
+    if (downloadingId === docId) return;
+    setDownloadingId(docId);
     try {
       const res = await clientApi(accessToken!).get(`/api/profile-shares/mine/${shareId}/documents/${docId}/download`, { responseType: 'blob' });
       // Name and type come from the response headers, so a CV saves as a .pdf.
@@ -93,6 +103,8 @@ export default function CompanyShareDetailPage() {
       qc.invalidateQueries({ queryKey: ['company-share', shareId] });
     } catch {
       toast.error('Failed to download document');
+    } finally {
+      setDownloadingId(null);
     }
   }
 
@@ -115,7 +127,7 @@ export default function CompanyShareDetailPage() {
     }
   }
 
-  if (isLoading) return <div className="p-8 text-center text-gray-400">Loading…</div>;
+  if (isLoading) return <div className="p-4 sm:p-6"><PageSkeleton variant="detail" /></div>;
   if (!data) return <div className="p-8 text-center text-red-500">Profile not found</div>;
 
   return (
@@ -132,6 +144,7 @@ export default function CompanyShareDetailPage() {
           await respondMutation.mutateAsync({ action, reason, preferredAt, interviewerEmails });
         }}
         responding={respondMutation.isPending}
+        downloadingId={downloadingId}
       />
 
       {docRequests && docRequests.length > 0 && (
@@ -152,9 +165,10 @@ export default function CompanyShareDetailPage() {
                 </button>
                 <button
                   onClick={() => handleDocDownload(r.id, r.title)}
-                  className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 hover:text-gray-900 border border-gray-200 hover:border-gray-400 rounded-full px-3 py-1.5 transition-colors shrink-0"
+                  disabled={downloadingId === r.id}
+                  className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 hover:text-gray-900 border border-gray-200 hover:border-gray-400 rounded-full px-3 py-1.5 transition-colors shrink-0 disabled:opacity-60"
                 >
-                  <Download size={13} /> <span className="hidden sm:inline">Download</span>
+                  {downloadingId === r.id ? <Spinner size={13} /> : <Download size={13} />} <span className="hidden sm:inline">Download</span>
                 </button>
               </div>
             ))}

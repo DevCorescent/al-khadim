@@ -7,9 +7,10 @@ import axios from 'axios';
 import toast from 'react-hot-toast';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
+import { Skeleton, SkeletonText, Spinner } from '@/components/ui/Loaders';
 import {
   ArrowLeft, MapPin, Briefcase, Globe, Linkedin, GraduationCap,
-  Languages, Star, CheckCircle, Send, X, Loader2, Building2,
+  Languages, Star, CheckCircle, Send, X, Building2,
   Phone, Mail, User, ChevronRight, Award, Clock, Lock,
 } from 'lucide-react';
 import { useClientAuth } from '@/lib/clientAuth';
@@ -151,7 +152,7 @@ function RequestModal({ candidate, onClose }: { candidate: any; onClose: () => v
             <div className="px-6 pb-6 pt-2 border-t border-gray-100 shrink-0">
               <button type="submit" disabled={submitting} className="w-full btn-primary justify-center py-3 text-sm disabled:opacity-60">
                 {submitting
-                  ? <><Loader2 size={14} className="animate-spin" /> Sending…</>
+                  ? <><Spinner size={14} onDark /> Sending…</>
                   : <><Send size={14} /> Send Request to Al Khadim Team</>}
               </button>
             </div>
@@ -187,10 +188,26 @@ export default function CandidateProfilePage() {
       <main className="min-h-screen bg-gray-50 pt-[84px]">
 
         {isLoading && (
-          <div className="flex items-center justify-center min-h-[60vh]">
-            <div className="text-center">
-              <div className="w-10 h-10 border-3 border-primary-200 border-t-primary-500 rounded-full animate-spin mx-auto mb-3" />
-              <p className="text-sm text-gray-400">Loading profile…</p>
+          <div role="status" aria-label="Loading profile">
+            <div className="bg-gradient-to-br from-slate-950 via-slate-900 to-slate-800">
+              <div className="max-w-4xl mx-auto px-5 sm:px-8 pt-8 pb-10">
+                <Skeleton className="h-3 w-32 mb-8 opacity-20" />
+                <div className="flex flex-col sm:flex-row items-start gap-6">
+                  <Skeleton className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl sm:rounded-3xl shrink-0 opacity-20" />
+                  <div className="flex-1 w-full space-y-3">
+                    <div className="flex gap-2"><Skeleton className="h-5 w-16 rounded-full opacity-20" /><Skeleton className="h-5 w-24 rounded-full opacity-20" /></div>
+                    <Skeleton className="h-7 w-56 max-w-[80%] opacity-20" />
+                    <Skeleton className="h-4 w-80 max-w-full opacity-20" />
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="max-w-4xl mx-auto px-5 sm:px-8 py-8 grid lg:grid-cols-3 gap-5">
+              <div className="lg:col-span-2 space-y-5">
+                <div className="bg-white rounded-2xl border border-gray-100 p-6"><Skeleton className="h-4 w-32 mb-4" /><SkeletonText lines={5} /></div>
+                <div className="bg-white rounded-2xl border border-gray-100 p-6"><Skeleton className="h-4 w-24 mb-4" /><div className="flex flex-wrap gap-2">{[0, 1, 2, 3, 4].map(i => <Skeleton key={i} className="h-6 w-20 rounded-full" />)}</div></div>
+              </div>
+              <div className="bg-white rounded-2xl border border-gray-100 p-6 space-y-3"><SkeletonText lines={4} /><Skeleton className="h-11 rounded-xl" /></div>
             </div>
           </div>
         )}

@@ -5,13 +5,16 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
+import { PageSkeleton, Spinner } from '@/components/ui/Loaders';
 import {
   ArrowLeft, ChevronRight, Edit2, Copy, Trash2, Printer,
-  Mail, CheckCircle2, AlertCircle,
+  Mail, CheckCircle2, AlertCircle, Repeat, Wallet,
 } from 'lucide-react';
 import { buildPrintHTML } from '../_components/printEngine';
-import MarkPaidModal from '../_components/MarkPaidModal';
+import RecordPaymentModal from '../_components/RecordPaymentModal';
+import InvoiceAccountsPanel from '../_components/InvoiceAccountsPanel';
 import PrintPreview from '../_components/PrintPreview';
+import DownloadMenu from '../_components/DownloadMenu';
 
 /** API invoice → print-engine input. */
 function printable(doc: any) {
@@ -28,7 +31,7 @@ function printable(doc: any) {
 const STATUS_COLORS: Record<string,string> = {
   DRAFT:'bg-gray-100 text-gray-500', SENT:'bg-blue-100 text-blue-700',
   PAID:'bg-emerald-100 text-emerald-700', OVERDUE:'bg-red-100 text-red-600',
-  CANCELLED:'bg-gray-100 text-gray-400', ACCEPTED:'bg-teal-100 text-teal-700',
+  PARTIALLY_PAID:'bg-amber-100 text-amber-700', CANCELLED:'bg-gray-100 text-gray-400', ACCEPTED:'bg-teal-100 text-teal-700',
   REJECTED:'bg-red-100 text-red-700', PENDING:'bg-amber-100 text-amber-700',
 };
 const DOC_LABELS: Record<string,string> = { INVOICE:'INVOICE', PROFORMA_INVOICE:'PROFORMA INVOICE', QUOTATION:'QUOTATION' };
@@ -49,7 +52,7 @@ export default function InvoiceViewPage() {
     if (!doc) return;
     const html = buildPrintHTML(printable(doc));
     const win = window.open('', '_blank', 'width=900,height=700');
-    if (!win) return;
+    if (!win) { toast.error('Allow pop-ups for this site to print or save the PDF'); return; }
     win.document.write(html);
     win.document.close();
     // Print once images (the logo) have loaded, or after 3s at most.
@@ -59,7 +62,7 @@ export default function InvoiceViewPage() {
       .then(() => setTimeout(() => { win.focus(); win.print(); }, 200));
   }
 
-  const [payOpen, setPayOpen] = useState(false);
+  const [payOpen, setPayOpen] = useState<null | 'full' | 'part'>(null);
 
   const del = useMutation({
     mutationFn: () => api.delete(`/invoices/${id}`),
@@ -68,14 +71,11 @@ export default function InvoiceViewPage() {
   });
 
   const updateStatus = useMutation({
-    mutationFn: ({ status, accountId }: { status: string; accountId?: string }) =>
-      api.put(`/invoices/${id}`, accountId ? { status, accountId } : { status }),
-    onSuccess: (_r, vars) => {
+    mutationFn: ({ status }: { status: string }) => api.put(`/invoices/${id}`, { status }),
+    onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['invoice', id] });
       qc.invalidateQueries({ queryKey: ['invoices'] });
-      if (vars.accountId) qc.invalidateQueries({ queryKey: ['bank-accounts'] });
-      toast.success(vars.status === 'PAID' ? (vars.accountId ? 'Marked paid and recorded in Accounts' : 'Marked paid') : 'Status updated');
-      setPayOpen(false);
+      toast.success('Status updated');
     },
     onError: (e: any) => toast.error(e.response?.data?.error || 'Failed to update status'),
   });
@@ -86,22 +86,20 @@ export default function InvoiceViewPage() {
     onError: (e: any) => toast.error(e.response?.data?.error || 'Failed to duplicate'),
   });
 
-  if (isLoading) return (
-    <div className="flex items-center justify-center h-64">
-      <div className="w-8 h-8 border-2 border-primary-200 border-t-primary-500 rounded-full animate-spin"/>
-    </div>
-  );
+  if (isLoading) return <div className="p-4 sm:p-6"><PageSkeleton variant="detail" /></div>;
   if (!doc) return <p className="p-8 text-red-500">Document not found.</p>;
 
   const items     = doc.items || [];
   const docLabel  = DOC_LABELS[doc.docType] || doc.docType;
-  const isOverdue = doc.dueDate && new Date(doc.dueDate) < new Date() && doc.status !== 'PAID';
+  const isTaxInvoice = doc.docType === 'INVOICE';
+  const isOverdue = isTaxInvoice && doc.status !== 'OVERDUE' && doc.dueDate && new Date(doc.dueDate) < new Date()
+    && !['PAID', 'DRAFT', 'CANCELLED'].includes(doc.status) && (doc.balanceDue ?? 0) > 0.005;
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen">
       {/* Action bar */}
-      <div className="bg-white border-b border-gray-100 px-6 py-3 flex items-center justify-between shadow-sm sticky top-0 z-10">
-        <div className="flex items-center gap-3">
+      <div data-tour="invoice-action-bar" className="bg-white border-b border-gray-100 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2 shadow-sm sticky top-0 z-10">
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
           <button onClick={() => router.push('/admin/crm/invoices')}
             className="w-8 h-8 flex items-center justify-center rounded-xl border border-gray-200 hover:bg-gray-50">
             <ArrowLeft size={15} className="text-gray-500"/>
@@ -112,48 +110,68 @@ export default function InvoiceViewPage() {
             <span className="text-gray-700 font-bold font-mono">{doc.invoiceNo}</span>
           </div>
           <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full ${STATUS_COLORS[doc.status]||'bg-gray-100 text-gray-500'}`}>
-            {doc.status}
+            {doc.status.replace('_', ' ')}
           </span>
           {isOverdue && <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-red-100 text-red-600 flex items-center gap-1"><AlertCircle size={9}/> OVERDUE</span>}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {/* Quick status actions */}
           {doc.status === 'DRAFT' && (
-            <button onClick={() => updateStatus.mutate({ status: 'SENT' })}
-              className="flex items-center gap-1.5 text-xs font-bold text-blue-600 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-xl hover:bg-blue-100 transition-colors">
-              <Mail size={12}/> Mark Sent
+            <button data-tour="invoice-mark-sent" onClick={() => updateStatus.mutate({ status: 'SENT' })} disabled={updateStatus.isPending}
+              className="flex items-center gap-1.5 text-xs font-bold text-blue-600 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-xl hover:bg-blue-100 transition-colors disabled:opacity-60">
+              {updateStatus.isPending ? <Spinner size={12}/> : <Mail size={12}/>} Mark Sent
             </button>
           )}
-          {['SENT','OVERDUE'].includes(doc.status) && (
-            <button onClick={() => setPayOpen(true)}
-              className="flex items-center gap-1.5 text-xs font-bold text-emerald-600 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl hover:bg-emerald-100 transition-colors">
-              <CheckCircle2 size={12}/> Mark Paid
-            </button>
+          {isTaxInvoice && ['SENT','OVERDUE','PARTIALLY_PAID'].includes(doc.status) && (
+            <>
+              <button data-tour="invoice-record-payment" onClick={() => setPayOpen('part')}
+                className="flex items-center gap-1.5 text-xs font-bold text-gray-600 border border-gray-200 bg-white px-3 py-1.5 rounded-xl hover:bg-gray-50 transition-colors">
+                <Wallet size={12}/> Record Payment
+              </button>
+              <button data-tour="invoice-mark-paid" onClick={() => setPayOpen('full')}
+                className="flex items-center gap-1.5 text-xs font-bold text-emerald-600 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl hover:bg-emerald-100 transition-colors">
+                <CheckCircle2 size={12}/> Mark Paid
+              </button>
+            </>
           )}
-          <button onClick={handlePrint}
+          {isTaxInvoice && (doc.recurring ? (
+            <Link href="/admin/finance/recurring" title={doc.recurring.name}
+              className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl hover:bg-amber-100 transition-colors">
+              <Repeat size={12}/> Recurring
+            </Link>
+          ) : (
+            <Link href={`/admin/finance/recurring?sourceInvoiceId=${doc.id}`}
+              className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 border border-gray-200 bg-white px-3 py-1.5 rounded-xl hover:bg-gray-50 transition-colors">
+              <Repeat size={12}/> Make Recurring
+            </Link>
+          ))}
+          <button data-tour="invoice-print" onClick={handlePrint}
             className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 border border-gray-200 bg-white px-3 py-1.5 rounded-xl hover:bg-gray-50 transition-colors">
             <Printer size={12}/> Print
           </button>
-          <button onClick={() => duplicate.mutate()}
-            className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 border border-gray-200 bg-white px-3 py-1.5 rounded-xl hover:bg-gray-50 transition-colors">
-            <Copy size={12}/> Duplicate
+          <DownloadMenu getInvoice={() => (doc ? printable(doc) : null)} />
+          <button onClick={() => duplicate.mutate()} disabled={duplicate.isPending}
+            className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 border border-gray-200 bg-white px-3 py-1.5 rounded-xl hover:bg-gray-50 transition-colors disabled:opacity-60">
+            {duplicate.isPending ? <Spinner size={12}/> : <Copy size={12}/>} Duplicate
           </button>
-          <button onClick={() => router.push(`/admin/crm/invoices/${id}/edit`)}
+          <button data-tour="invoice-edit" onClick={() => router.push(`/admin/crm/invoices/${id}/edit`)}
             className="flex items-center gap-1.5 text-xs font-bold text-white bg-primary-400 hover:bg-primary-500 px-3 py-1.5 rounded-xl transition-colors">
             <Edit2 size={12}/> Edit
           </button>
-          <button onClick={() => { if(confirm('Delete this document?')) del.mutate(); }}
-            className="p-1.5 hover:bg-red-50 rounded-xl text-red-400 border border-transparent hover:border-red-200 transition-colors">
-            <Trash2 size={14}/>
+          <button onClick={() => { if(confirm('Delete this document?')) del.mutate(); }} disabled={del.isPending}
+            className="p-1.5 hover:bg-red-50 rounded-xl text-red-400 border border-transparent hover:border-red-200 transition-colors disabled:opacity-60">
+            {del.isPending ? <Spinner size={14}/> : <Trash2 size={14}/>}
           </button>
         </div>
       </div>
 
       {/* Document — the real print output, so what you see is exactly what prints */}
       <div className="w-full p-4 sm:p-6">
-        <div className="max-w-[880px] mx-auto">
+        <div data-tour="invoice-preview" className="max-w-[880px] mx-auto">
           <PrintPreview invoice={printable(doc)} />
         </div>
+
+        {isTaxInvoice && <InvoiceAccountsPanel doc={doc} onRecordPayment={() => setPayOpen('part')} />}
 
         {/* Client link */}
         {doc.client && (
@@ -164,12 +182,7 @@ export default function InvoiceViewPage() {
           </div>
         )}
       </div>
-      <MarkPaidModal
-        invoice={payOpen ? doc : null}
-        onClose={() => setPayOpen(false)}
-        saving={updateStatus.isPending}
-        onConfirm={accountId => updateStatus.mutate({ status: 'PAID', accountId })}
-      />
+      <RecordPaymentModal invoice={payOpen ? doc : null} fullBalance={payOpen === 'full'} onClose={() => setPayOpen(null)} />
     </div>
   );
 }

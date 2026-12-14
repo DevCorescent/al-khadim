@@ -9,7 +9,7 @@ import { Alert, ButtonsEl, Divider, Heading, IconEl, IconList, QuoteEl, Rating, 
 import { Carousel, Gallery, ImageEl, Logos, MapEl, VideoEl } from './elements/media';
 import { Counter, Cta, FeatureGrid, Hero, IconBox, ImageBox, Pricing, Stats, Steps, Team, Testimonials, Progress } from './elements/content';
 import { Accordion, Countdown, ModalButton, Social, Tabs, Ticker } from './elements/interactive';
-import { FormEl, HtmlEl, Jobs } from './elements/data';
+import { FormEl, HtmlEl, Jobs, ServicesEl } from './elements/data';
 import { SHAPES } from './shapes';
 
 export const RENDERERS: Record<string, React.ComponentType<ElProps>> = {
@@ -19,7 +19,7 @@ export const RENDERERS: Record<string, React.ComponentType<ElProps>> = {
   iconBox: IconBox, imageBox: ImageBox, counter: Counter, progress: Progress, steps: Steps, team: Team,
   testimonials: Testimonials, pricing: Pricing, cta: Cta, hero: Hero, stats: Stats, featureGrid: FeatureGrid,
   accordion: Accordion, tabs: Tabs, countdown: Countdown, modalButton: ModalButton, ticker: Ticker, social: Social,
-  form: FormEl, jobs: Jobs, html: HtmlEl,
+  form: FormEl, jobs: Jobs, html: HtmlEl, services: ServicesEl,
 };
 
 /** One broken element (say, a hand-edited value of the wrong type) must not take the page down. */

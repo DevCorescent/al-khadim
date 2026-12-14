@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import api from '@/lib/api';
 import DataTable from '@/components/admin/DataTable';
@@ -93,7 +93,7 @@ export default function EmailHistoryPage() {
     queryFn: () => api.get('/emails/identities').then(r => r.data),
   });
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isFetching } = useQuery({
     queryKey: ['email-history', page, source, status, module, from, to, search],
     queryFn: () => api.get('/emails/scheduled', {
       params: {
@@ -107,31 +107,32 @@ export default function EmailHistoryPage() {
         search: search || undefined,
       },
     }).then(r => r.data),
+    placeholderData: keepPreviousData,
   });
 
   const rows = data?.data || [];
   const total = data?.total ?? rows.length;
 
   const columns = [
-    { key: 'status', label: 'Status', render: (v: string) => <StatusBadge status={v} />, exportValue: (r: any) => r.status },
+    { key: 'status', label: 'Status', nowrap: true, render: (v: string) => <StatusBadge status={v} />, exportValue: (r: any) => r.status },
     {
-      key: 'source', label: 'Source',
+      key: 'source', label: 'Source', hideBelow: '2xl',
       render: (_: any, row: any) => <SourceBadge row={row} />,
       exportValue: (row: any) => SOURCE_BADGE[deriveSource(row)].label,
     },
-    { key: 'module', label: 'Module' },
-    { key: 'to', label: 'To' },
+    { key: 'module', label: 'Module', hideBelow: 'xl' },
+    { key: 'to', label: 'To', hideBelow: 'lg', truncate: true },
     {
-      key: 'subject', label: 'Subject',
-      render: (v: string) => <span className="max-w-[220px] truncate inline-block align-bottom" title={v}>{v}</span>,
+      key: 'subject', label: 'Subject', primary: true,
+      render: (v: string) => <span className="block truncate" title={v}>{v}</span>,
     },
     {
-      key: 'sendAt', label: 'Sent / Send Time',
+      key: 'sendAt', label: 'Sent / Send Time', nowrap: true,
       render: (_: any, row: any) => fmtDate(row.sentAt || row.sendAt),
       exportValue: (row: any) => row.sentAt || row.sendAt ? new Date(row.sentAt || row.sendAt).toLocaleString('en-AE') : '',
     },
     {
-      key: 'error', label: 'Error',
+      key: 'error', label: 'Error', hideBelow: 'xl', truncate: true,
       render: (v: string | null, row: any) => row.status === 'FAILED' && v
         ? <span className="max-w-[180px] truncate inline-block align-bottom text-red-500 text-xs" title={v}>{v}</span>
         : '—',
@@ -141,8 +142,8 @@ export default function EmailHistoryPage() {
   return (
     <div>
       {/* Filter bar */}
-      <div className="bg-white rounded-2xl border border-gray-200 p-4 mb-4 space-y-3">
-        <div className="flex gap-1 bg-gray-100 rounded-xl p-1 w-fit">
+      <div data-tour="email-history-filters" className="bg-white rounded-2xl border border-gray-200 p-4 mb-4 space-y-3">
+        <div data-tour="email-history-source-tabs" className="flex gap-1 bg-gray-100 rounded-xl p-1 w-fit">
           {SOURCE_TABS.map(t => (
             <button key={t.value} type="button"
               onClick={() => { setSource(t.value); setPage(1); }}
@@ -188,6 +189,7 @@ export default function EmailHistoryPage() {
         page={page}
         limit={LIMIT}
         isLoading={isLoading}
+        isFetching={isFetching}
         onSearch={setSearchInput}
         onPageChange={setPage}
         exportFilename="email-history"

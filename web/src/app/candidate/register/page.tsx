@@ -3,6 +3,7 @@ import { useState, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import axios from 'axios';
+import { trackEvent } from '@/lib/analytics/client';
 import toast from 'react-hot-toast';
 import { Upload, CheckCircle, AlertCircle, ArrowRight, ArrowLeft, User, FileText, Loader2, ShieldCheck, Languages as LanguagesIcon, Wrench } from 'lucide-react';
 import OtpVerifyStep from '@/components/OtpVerifyStep';
@@ -152,6 +153,7 @@ export default function CandidateRegisterPage() {
       if (cvFile) fd.append('cv', cvFile);
       fd.append('emailVerificationTicket', ticket);
       await axios.post(`${API}/api/candidate-auth/register`, fd);
+      trackEvent('candidate_registered', { via: 'portal' });
       setStep(4);
     } catch (err: any) {
       toast.error(err.response?.data?.error || 'Submission failed');
@@ -286,7 +288,7 @@ export default function CandidateRegisterPage() {
             })()}
 
             <div className="space-y-5">
-              <div className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4">
+              <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-5 space-y-4">
                 <h3 className="text-sm font-bold text-gray-700 flex items-center gap-2">
                   <User size={14} /> Personal Info
                 </h3>
@@ -367,7 +369,7 @@ export default function CandidateRegisterPage() {
                 </div>
               </div>
 
-              <div className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4">
+              <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-5 space-y-4">
                 <h3 className="text-sm font-bold text-gray-700 flex items-center gap-2">
                   <FileText size={14} /> Professional Profile
                 </h3>
@@ -385,7 +387,7 @@ export default function CandidateRegisterPage() {
                 </div>
               </div>
 
-              <div className="bg-white rounded-2xl border border-gray-200 p-5 space-y-3">
+              <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-5 space-y-3">
                 <div className="flex items-baseline justify-between gap-2">
                   <h3 className="text-sm font-bold text-gray-700 flex items-center gap-2">
                     <Wrench size={14} /> Skills
@@ -404,7 +406,7 @@ export default function CandidateRegisterPage() {
                 />
               </div>
 
-              <div className="bg-white rounded-2xl border border-gray-200 p-5 space-y-3">
+              <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-5 space-y-3">
                 <div className="flex items-baseline justify-between gap-2">
                   <h3 className="text-sm font-bold text-gray-700 flex items-center gap-2">
                     <LanguagesIcon size={14} /> Languages
@@ -484,7 +486,7 @@ export default function CandidateRegisterPage() {
             <h1 className="text-2xl font-bold text-gray-900 mb-2">Create Your Password</h1>
             <p className="text-gray-500 text-sm mb-8">You'll use this to log into your candidate dashboard after approval.</p>
 
-            <div className="bg-white rounded-2xl border border-gray-200 p-6 space-y-4">
+            <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-6 space-y-4">
               <div>
                 <label className="label">Password</label>
                 <input type="password" className="input" value={form.password} onChange={e => setField('password', e.target.value)} placeholder="Minimum 8 characters" />

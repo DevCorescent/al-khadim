@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { ArrowLeft, Briefcase, MapPin, DollarSign, Clock, Calendar, Users, Award } from 'lucide-react';
-import { useFindJobs, ApplyButton, formatSalary, postedDate } from '../_components/jobs';
+import { useFindJobs, ApplyButton, formatSalary, postedDate, JobDetailSkeleton } from '../_components/jobs';
 
 export default function CandidateJobDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -17,7 +17,7 @@ export default function CandidateJobDetailPage() {
   );
 
   if (isLoading) {
-    return <div className="p-4 sm:p-6 w-full">{back}<div className="text-center py-12 text-gray-400 text-sm">Loading job…</div></div>;
+    return <div className="p-4 sm:p-6 w-full">{back}<JobDetailSkeleton /></div>;
   }
 
   if (!job) {

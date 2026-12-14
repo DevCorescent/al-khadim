@@ -2,7 +2,8 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useClientAuth, clientApi } from '@/lib/clientAuth';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, keepPreviousData } from '@tanstack/react-query';
+import { LoadingOverlay, Skeleton } from '@/components/ui/Loaders';
 import { Users2, Search } from 'lucide-react';
 
 const STATUS_LABELS: Record<string, { label: string; color: string }> = {
@@ -20,12 +21,13 @@ export default function CompanyCandidatesPage() {
   const [status, setStatus] = useState('');
   const [search, setSearch] = useState('');
 
-  const { data: shares, isLoading } = useQuery({
+  const { data: shares, isLoading, isPlaceholderData } = useQuery({
     queryKey: ['company-shares-all', status],
     queryFn: () => clientApi(accessToken!).get('/api/profile-shares/mine', { params: { status: status || undefined } }).then(r => r.data),
     enabled: !!accessToken,
     staleTime: 0,
-    refetchInterval: 20000,
+    refetchInterval: 60_000, // was 20s; pauses while the tab is hidden
+    placeholderData: keepPreviousData,
   });
 
   const filtered = (shares || []).filter((s: any) => {
@@ -52,19 +54,30 @@ export default function CompanyCandidatesPage() {
       </div>
 
       {isLoading ? (
-        <div className="text-center py-12 text-gray-400">Loading…</div>
+        <div role="status" aria-label="Loading" className="space-y-2">
+          {[0, 1, 2, 3, 4].map(i => (
+            <div key={i} className="bg-white/80 rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 flex-1 min-w-0">
+                <Skeleton className="w-9 h-9 rounded-full shrink-0" />
+                <div className="flex-1 min-w-0 space-y-1.5"><Skeleton className="h-3.5 w-2/5" /><Skeleton className="h-2.5 w-3/5" /></div>
+              </div>
+              <Skeleton className="h-6 w-20 rounded-full shrink-0" />
+            </div>
+          ))}
+        </div>
       ) : filtered.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-gray-200 p-10 text-center">
+        <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-10 text-center">
           <Users2 size={28} className="text-gray-300 mx-auto mb-3" />
           <p className="text-sm font-semibold text-gray-700">No candidates found</p>
         </div>
       ) : (
+        <LoadingOverlay show={isPlaceholderData}>
         <div className="space-y-2">
           {filtered.map((s: any) => {
             const status = STATUS_LABELS[s.status] || { label: s.status, color: 'bg-gray-100 text-gray-600' };
             const name = [s.snapshotData?.fields?.firstName, s.snapshotData?.fields?.lastName].filter(Boolean).join(' ') || 'Candidate';
             return (
-              <Link key={s.id} href={`/company/candidates/${s.id}`} className="bg-white rounded-2xl border border-gray-200 p-4 flex items-center justify-between gap-3 hover:border-primary-200 transition-colors">
+              <Link key={s.id} href={`/company/candidates/${s.id}`} className="bg-white/80 backdrop-blur-xl rounded-2xl border border-white shadow-[0_8px_30px_-12px_rgba(16,38,56,0.14)] p-4 flex items-center justify-between gap-3 hover:border-primary-200 transition-colors">
                 <div className="flex items-center gap-3">
                   <div className="w-9 h-9 rounded-full bg-primary-100 text-primary-600 text-sm font-bold flex items-center justify-center shrink-0">
                     {name[0] || '?'}
@@ -79,6 +92,7 @@ export default function CompanyCandidatesPage() {
             );
           })}
         </div>
+        </LoadingOverlay>
       )}
     </div>
   );

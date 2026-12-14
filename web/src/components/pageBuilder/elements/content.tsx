@@ -87,8 +87,9 @@ export function FeatureGrid({ p }: ElProps) {
     <div className="pb-grid" style={colsVars(p, 'cols', n(p.gap, 20))}>
       {items.map((it, i) => (
         <IconBox key={i} node={{ id: '', type: 'iconBox', props: {} }} p={{
-          icon: it.icon, title: it.title, text: it.text, href: it.href, linkLabel: it.href ? 'Learn more' : '',
-          layout: p.layout, align: p.align, card: p.card, shape: p.shape, look: 'soft', iconSize: 22, hoverFx: 'lift',
+          icon: it.icon, title: it.title, text: it.text, href: it.href, linkLabel: it.href ? (p.linkLabel || 'Learn more') : '',
+          layout: p.layout, align: p.align, card: p.card, shape: p.shape, look: p.look || 'soft', iconSize: n(p.iconSize, 22),
+          iconColor: p.iconColor, iconBg: p.iconBg, hoverFx: p.hoverFx || 'lift',
           number: p.numbered ? String(i + 1).padStart(2, '0') : '',
         }} />
       ))}
@@ -231,7 +232,7 @@ export function Steps({ p }: ElProps) {
   };
   const text = (it: any, align: 'left' | 'center' | 'right' = 'left') => (
     <div style={{ textAlign: align }}>
-      {it.date && <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.12em', textTransform: 'uppercase', color: 'var(--pb-gold)', marginBottom: 6 }}>{it.date}</div>}
+      {it.date && <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.12em', textTransform: 'uppercase', color: 'var(--pb-gold-text)', marginBottom: 6 }}>{it.date}</div>}
       <h3 className="pb-h pb-h-sm">{it.title}</h3>
       {it.text && <p className="pb-muted" style={{ margin: '6px 0 0', fontSize: '.93rem', lineHeight: 1.6 }}>{it.text}</p>}
     </div>
@@ -312,7 +313,7 @@ export function Team({ p }: ElProps) {
               <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(180deg, transparent 45%, rgba(4,16,20,.88))' }} />
               <div style={{ position: 'absolute', left: 20, right: 20, bottom: 20, color: '#fff' }}>
                 <h3 className="pb-h pb-h-sm" style={{ color: '#fff' }}>{m.name}</h3>
-                <p style={{ margin: '4px 0 0', color: 'rgb(var(--hp-gold))', fontSize: '.85rem', fontWeight: 600 }}>{m.role}</p>
+                <p style={{ margin: '4px 0 0', color: 'var(--pb-gold-text)', fontSize: '.85rem', fontWeight: 600 }}>{m.role}</p>
                 {socials(m, true)}
               </div>
             </div>
@@ -498,7 +499,7 @@ export function Hero({ p }: ElProps) {
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px 22px', marginTop: 34, justifyContent: center ? 'center' : undefined }}>
               {p.badges.map((b: any, i: number) => (
                 <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '.88rem', fontWeight: 600, color: 'rgba(255,255,255,.88)' }}>
-                  <PBIcon name={b.icon} fallback="BadgeCheck" size={17} style={{ color: 'rgb(var(--hp-gold))' }} />{b.text}
+                  <PBIcon name={b.icon} fallback="BadgeCheck" size={17} style={{ color: 'var(--pb-gold-text)' }} />{b.text}
                 </span>
               ))}
             </div>

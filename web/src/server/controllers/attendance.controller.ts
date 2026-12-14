@@ -1,148 +1,152 @@
-// Ported from api/src/routes/attendance.js
+/**
+ * Attendance API — thin wrappers around src/server/hr/attendance.ts.
+ *
+ *   GET    /api/attendance                    list (?employeeId&month&year | from&to, status)
+ *   POST   /api/attendance                    upsert one employee-day (computed from the shift)
+ *   PUT    /api/attendance/:id                edit (send `reason` to regularize)
+ *   DELETE /api/attendance/:id
+ *   POST   /api/attendance/:id/regularize     { checkIn, checkOut, status, notes, reason* }
+ *   POST   /api/attendance/bulk               { records: [...] }   (legacy bulk upsert)
+ *   GET    /api/attendance/register           ?date&clientId&department&shiftId&search
+ *   POST   /api/attendance/register/mark-all  { date, shiftId?, clientId?, department?, employeeIds? }
+ *   GET    /api/attendance/grid               ?month&year&clientId&department&shiftId&employeeId[&format=csv]
+ *   POST   /api/attendance/import             { csv, commit?, source? }  (preview unless commit)
+ *   GET    /api/attendance/lookups            shifts, clients, departments, leave policies (for filters)
+ */
 import { prisma } from '@/lib/prisma';
 import { requirePermission } from '../permissions';
 import { HttpError, body, handler, json, query } from '../http';
-import { pickFields, toDate, toNumber } from '../validate';
+import { logEmployee, staffActor } from '../hr/employeeLog';
+import {
+  dailyRegister, gridCsv, importAttendance, listAttendance, markAllPresent, monthlyGrid, regularizeAttendance, saveAttendance,
+} from '../hr/attendance';
+import { listShifts } from '../hr/shifts';
+import { fmtDay, keyOfStored, parseDayKey, parseMonthYear, todayKey } from '../hr/timeUtil';
 
-const CREATE_FIELDS = ['employeeId', 'date', 'checkIn', 'checkOut', 'hoursWorked', 'overtime', 'status', 'notes'];
-const UPDATE_FIELDS = ['date', 'checkIn', 'checkOut', 'hoursWorked', 'overtime', 'status', 'notes'];
 const MAX_BULK = 1000;
 
-/** `YYYY-MM-DD` of a stored attendance date. */
-function dayOf(date: Date) {
-  return date.toISOString().slice(0, 10);
-}
-
-/**
- * checkIn/checkOut arrive either as full timestamps or, from the admin form's
- * <input type="time">, as "HH:MM" — the latter is taken as a time on `day`.
- */
-function toTime(value: unknown, field: string, day: Date | null | undefined) {
-  if (typeof value === 'string' && /^\d{1,2}:\d{2}(:\d{2})?$/.test(value.trim())) {
-    if (!day) throw new HttpError(400, `${field} needs a date`);
-    return toDate(`${dayOf(day)}T${value.trim().padStart(5, '0')}`, field);
-  }
-  return toDate(value, field);
-}
-
-function nonNegative(value: unknown, field: string) {
-  const n = toNumber(value, field);
-  if (n !== undefined && n < 0) throw new HttpError(400, `${field} must not be negative`);
-  return n === undefined ? null : n;
-}
-
-/** Whitelisted, converted attendance fields. `day` is the record's date (for "HH:MM" times). */
-function attendanceData(input: any, allowed: string[], day?: Date | null) {
-  const data: any = pickFields(input, allowed);
-  if (data.date !== undefined) {
-    data.date = toDate(data.date, 'date');
-    if (!data.date) throw new HttpError(400, 'date is required');
-    day = data.date;
-  }
-  if (data.checkIn !== undefined) data.checkIn = toTime(data.checkIn, 'checkIn', day);
-  if (data.checkOut !== undefined) data.checkOut = toTime(data.checkOut, 'checkOut', day);
-  if (data.hoursWorked !== undefined) data.hoursWorked = nonNegative(data.hoursWorked, 'hoursWorked');
-  if (data.overtime !== undefined) data.overtime = nonNegative(data.overtime, 'overtime');
-  if (data.status !== undefined && !String(data.status).trim()) delete data.status;
-  return data;
-}
-
-/** Validates an attendance row for create/upsert: employeeId and a valid date are required. */
-function newRecord(input: any, label = '') {
-  if (!input || typeof input !== 'object') throw new HttpError(400, `${label}record must be an object`);
-  if (!input.employeeId) throw new HttpError(400, `${label}employeeId is required`);
-  if (input.date === undefined || input.date === null || input.date === '') throw new HttpError(400, `${label}date is required`);
-  try {
-    return attendanceData(input, CREATE_FIELDS);
-  } catch (err: any) {
-    if (err instanceof HttpError && label) throw new HttpError(err.status, `${label}${err.message}`);
-    throw err;
-  }
-}
-
-async function assertEmployeesExist(ids: string[]) {
-  const unique = Array.from(new Set(ids));
-  const found = await prisma.employee.findMany({ where: { id: { in: unique } }, select: { id: true } });
-  if (found.length !== unique.length) {
-    const known = new Set(found.map((e) => e.id));
-    throw new HttpError(400, `Employee not found: ${unique.filter((id) => !known.has(id)).join(', ')}`);
-  }
-}
+const filtersOf = (q: Record<string, any>) => ({
+  clientId: q.clientId || undefined, department: q.department || undefined, shiftId: q.shiftId || undefined,
+  search: q.search || undefined, employeeId: q.employeeId || undefined, employmentType: q.employmentType || undefined,
+});
 
 export const list = handler(async (req) => {
   await requirePermission(req, 'attendance', 'view');
-  const { employeeId, month, year } = query(req);
-  const where: any = {};
-  if (employeeId) where.employeeId = employeeId;
-  if (month && year) {
-    const m = parseInt(month, 10);
-    const y = parseInt(year, 10);
-    if (!(m >= 1 && m <= 12)) return json({ error: 'month must be between 1 and 12' }, 400);
-    if (!(y >= 1900 && y <= 9999)) return json({ error: 'year is invalid' }, 400);
-    where.date = { gte: new Date(y, m - 1, 1), lt: new Date(y, m, 1) };
-  }
-  const records = await prisma.attendance.findMany({
-    where,
-    orderBy: { date: 'desc' },
-    include: { employee: { select: { id: true, firstName: true, lastName: true, employeeId: true } } },
-  });
-  return json(records);
+  const q = query(req);
+  const month = q.month ? Number(q.month) : undefined;
+  const year = q.year ? Number(q.year) : undefined;
+  if (month !== undefined && !(month >= 1 && month <= 12)) return json({ error: 'month must be between 1 and 12' }, 400);
+  if (year !== undefined && !(year >= 1900 && year <= 9999)) return json({ error: 'year is invalid' }, 400);
+  return json(await listAttendance({ employeeId: q.employeeId, month, year, from: q.from, to: q.to, status: q.status }));
 });
 
 export const create = handler(async (req) => {
-  await requirePermission(req, 'attendance', 'create');
-  const data = newRecord(await body(req));
-  await assertEmployeesExist([data.employeeId]);
-  try {
-    const { employeeId, date, ...rest } = data;
-    const record = await prisma.attendance.upsert({
-      where: { employeeId_date: { employeeId, date } },
-      update: rest,
-      create: data,
-    });
-    return json(record, 201);
-  } catch (err: any) {
-    return json({ error: err.message }, 400);
+  const user = await requirePermission(req, 'attendance', 'create');
+  const input = (await body(req)) || {};
+  if (input.date === undefined || input.date === '') throw new HttpError(400, 'date is required');
+  if (parseDayKey(input.date) > todayKey() && !['ON_LEAVE', 'HOLIDAY', 'WEEKEND'].includes(String(input.status || '').toUpperCase())) {
+    throw new HttpError(400, 'Cannot mark attendance for a future date');
   }
+  const record = await saveAttendance({ ...input, source: input.source || 'MANUAL' }, staffActor(user));
+  return json(record, 201);
 });
 
 export const update = handler<{ id: string }>(async (req, { params }) => {
-  await requirePermission(req, 'attendance', 'edit');
+  const user = await requirePermission(req, 'attendance', 'edit');
   const existing = await prisma.attendance.findUnique({ where: { id: params.id } });
   if (!existing) return json({ error: 'Record not found' }, 404);
-  const data = attendanceData(await body(req), UPDATE_FIELDS, existing.date);
-  try {
-    const record = await prisma.attendance.update({ where: { id: params.id }, data });
-    return json(record);
-  } catch (err: any) {
-    if (err?.code === 'P2002') return json({ error: 'Attendance for this employee and date already exists' }, 409);
-    throw err;
-  }
+  const input = (await body(req)) || {};
+  const { employeeId: _e, date: _d, ...rest } = input;
+  const record = await saveAttendance({ ...rest, employeeId: existing.employeeId, date: keyOfStored(existing.date) }, staffActor(user));
+  return json(record);
 });
 
-// Bulk import
+export const regularize = handler<{ id: string }>(async (req, { params }) => {
+  const user = await requirePermission(req, 'attendance', 'edit');
+  const { reason, employeeId: _e, date: _d, ...rest } = (await body(req)) || {};
+  return json(await regularizeAttendance(params.id, rest, String(reason || ''), staffActor(user)));
+});
+
+export const remove = handler<{ id: string }>(async (req, { params }) => {
+  const user = await requirePermission(req, 'attendance', 'edit');
+  const existing = await prisma.attendance.findUnique({ where: { id: params.id } });
+  if (!existing) return json({ error: 'Record not found' }, 404);
+  await prisma.attendance.delete({ where: { id: params.id } });
+  await logEmployee({
+    employeeId: existing.employeeId, category: 'ATTENDANCE', action: 'deleted',
+    title: `Attendance for ${fmtDay(existing.date)} removed (was ${existing.status.toLowerCase()})`, actor: staffActor(user),
+  });
+  return json({ message: 'Attendance removed' });
+});
+
 export const bulk = handler(async (req) => {
-  await requirePermission(req, 'attendance', 'create');
+  const user = await requirePermission(req, 'attendance', 'create');
   const { records } = (await body(req)) || {};
   if (!Array.isArray(records)) return json({ error: 'records must be an array' }, 400);
   if (!records.length) return json({ error: 'records must not be empty' }, 400);
   if (records.length > MAX_BULK) return json({ error: `At most ${MAX_BULK} records per import` }, 400);
-
-  const rows = records.map((r: any, i: number) => newRecord(r, `records[${i}]: `));
-  await assertEmployeesExist(rows.map((r) => r.employeeId));
-  try {
-    const result = await prisma.$transaction(
-      rows.map((r) => {
-        const { employeeId, date, ...rest } = r;
-        return prisma.attendance.upsert({
-          where: { employeeId_date: { employeeId, date } },
-          update: rest,
-          create: r,
-        });
-      }),
-    );
-    return json({ imported: result.length });
-  } catch (err: any) {
-    return json({ error: err.message }, 400);
+  const actor = staffActor(user);
+  let imported = 0;
+  const errors: { index: number; error: string }[] = [];
+  for (const [i, r] of records.entries()) {
+    try { await saveAttendance({ ...r, source: r?.source || 'IMPORT' }, actor); imported++; }
+    catch (e: any) { errors.push({ index: i, error: e?.message || 'Failed' }); }
   }
+  return json({ imported, errors });
+});
+
+export const register = handler(async (req) => {
+  await requirePermission(req, 'attendance', 'view');
+  const q = query(req);
+  const key = q.date ? parseDayKey(q.date) : todayKey();
+  return json(await dailyRegister(key, filtersOf(q)));
+});
+
+export const markAll = handler(async (req) => {
+  const user = await requirePermission(req, 'attendance', 'create');
+  return json(await markAllPresent((await body(req)) || {}, staffActor(user)));
+});
+
+export const grid = handler(async (req) => {
+  await requirePermission(req, 'attendance', 'view');
+  const q = query(req);
+  const { month, year } = parseMonthYear(q);
+  const data = await monthlyGrid(year, month, filtersOf(q));
+  if (q.format === 'csv') {
+    return new Response(gridCsv(data), {
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="attendance-${year}-${String(month).padStart(2, '0')}.csv"`,
+      },
+    });
+  }
+  return json(data);
+});
+
+export const importCsv = handler(async (req) => {
+  const user = await requirePermission(req, 'attendance', 'create');
+  const { csv, commit, source } = (await body(req)) || {};
+  if (typeof csv !== 'string' || !csv.trim()) throw new HttpError(400, 'csv text is required');
+  if (csv.length > 2_000_000) throw new HttpError(400, 'File is too large (2 MB max)');
+  return json(await importAttendance(csv, { commit: commit === true || commit === 'true', source }, staffActor(user)));
+});
+
+export const lookups = handler(async (req) => {
+  await requirePermission(req, 'attendance', 'view', ['leave', 'view'], ['payroll', 'view'], ['invoices', 'view']);
+  const [shifts, departments, assignmentClients, employeeClients, policies] = await Promise.all([
+    listShifts(),
+    prisma.employee.findMany({ where: { department: { not: null } }, distinct: ['department'], select: { department: true } }),
+    prisma.outsourcing.findMany({ where: { clientId: { not: null } }, distinct: ['clientId'], select: { clientId: true } }),
+    prisma.employee.findMany({ where: { clientId: { not: null } }, distinct: ['clientId'], select: { clientId: true } }),
+    prisma.leavePolicy.findMany({ where: { isActive: true }, orderBy: [{ paid: 'desc' }, { name: 'asc' }], select: { code: true, name: true, color: true, paid: true, daysPerYear: true, requiresDocument: true, gender: true } }),
+  ]);
+  const ids = Array.from(new Set([...assignmentClients, ...employeeClients].map((c) => c.clientId).filter(Boolean))) as string[];
+  const clients = ids.length ? await prisma.client.findMany({ where: { id: { in: ids } }, select: { id: true, companyName: true }, orderBy: { companyName: 'asc' } }) : [];
+  return json({
+    shifts: shifts.map((s) => ({ id: s.id, name: s.name, startTime: s.startTime, endTime: s.endTime, isDefault: s.isDefault, workDays: s.workDays })),
+    departments: departments.map((d) => d.department).filter(Boolean).sort(),
+    clients,
+    policies,
+    today: todayKey(),
+  });
 });

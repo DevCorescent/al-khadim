@@ -1,16 +1,33 @@
+import type { Metadata } from 'next';
+import JsonLd from '@/components/seo/JsonLd';
+import { STATIC_PAGES } from '@/lib/seo/staticPages';
+import { pageMetadata } from '@/server/seo/metadata';
+import { getSeoSettings } from '@/server/seo/settings';
+import { breadcrumbLd, organizationLd } from '@/server/seo/jsonld';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import { MapPin, Phone, Mail } from 'lucide-react';
 import ContactForm from './ContactForm';
 
-export default function ContactPage() {
+const SEO = STATIC_PAGES.contact;
+
+// Re-read SEO settings at most hourly.
+export const revalidate = 3600;
+
+export function generateMetadata(): Promise<Metadata> {
+  return pageMetadata({ title: SEO.title, description: SEO.description, keywords: SEO.keywords, path: SEO.path, cardEyebrow: SEO.eyebrow });
+}
+
+export default async function ContactPage() {
+  const seo = await getSeoSettings();
   return (
     <>
+      <JsonLd data={[breadcrumbLd(seo, [{ name: SEO.name, path: SEO.path }]), organizationLd(seo)]} />
       <Navbar />
       <main className="pt-[84px]">
-        <section className="bg-[linear-gradient(135deg,#0A3D4C_0%,#061E26_100%)] text-white py-16">
+        <section className="bg-[linear-gradient(135deg,#0B1B29_0%,#081520_100%)] text-white py-16">
           <div className="max-w-4xl mx-auto px-4 text-center">
-            <p className="text-[#C6A15B] text-sm font-semibold tracking-widest uppercase mb-3">CONTACT</p>
+            <p className="text-[#C3A16A] text-sm font-semibold tracking-widest uppercase mb-3">CONTACT</p>
             <h1 className="font-heading text-5xl font-bold">Get In Touch</h1>
           </div>
         </section>
