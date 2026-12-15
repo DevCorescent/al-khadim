@@ -12,7 +12,7 @@ import { moduleForPath } from '@/lib/permissions';
 import { requireStaff } from '../auth';
 import { body, handler, HttpError, json, query } from '../http';
 import { pagination } from '../validate';
-import { describeAiError, getClient } from '../utils/aiClient';
+import { completeWithoutStream, describeAiError, getClient } from '../utils/aiClient';
 import { executeTool, getToolDefsForUser, permissionContext, ToolError, type AiTool } from '../ai/tools/_registry';
 import { buildReportDescription, reportEntitiesFor } from '../ai/tools/reportBuilder';
 import { routeTools } from '../ai/router';
@@ -358,13 +358,17 @@ export const chat = handler(async (req) => {
         const forceFinal = hop === MAX_TOOL_HOPS;
         const llmStart = Date.now();
         timing.hops++;
-        const stream: any = await client!.chat.completions.create({
+        const llmParams = {
           model, temperature, max_tokens: maxTokens, messages,
           tools: forceFinal ? undefined : (tools.length ? tools : undefined),
           tool_choice: forceFinal || !tools.length ? undefined : 'auto',
+        };
+        const llmOptions = { timeout: LLM_TIMEOUT_MS, maxRetries: LLM_MAX_RETRIES, signal: abort.signal };
+        const stream: any = await client!.chat.completions.create({
+          ...llmParams,
           stream: true,
           ...(usageSupported && { stream_options: { include_usage: true } }),
-        } as any, { timeout: LLM_TIMEOUT_MS, maxRetries: LLM_MAX_RETRIES, signal: abort.signal });
+        } as any, llmOptions);
 
         let assistantContent = '';
         const toolCallAccum: any[] = [];
@@ -398,6 +402,26 @@ export const chat = handler(async (req) => {
           if (assistantContent) turnMessages.push({ role: 'ASSISTANT', content: `${assistantContent}\n\n_(stopped)_`, model });
           await persistTurn();
           return;
+        }
+
+        // An empty stream means the provider dropped the turn (see completeWithoutStream):
+        // no tokens, no tool calls, no error. Re-ask without streaming before giving up,
+        // otherwise the user gets a silent blank answer.
+        if (!assistantContent && !toolCallAccum.filter(Boolean).length) {
+          const retryStart = Date.now();
+          const retry = await completeWithoutStream(client!, llmParams, llmOptions);
+          timing.llmMs += Date.now() - retryStart;
+          finishReason = retry.finishReason || finishReason;
+          if (retry.usage) {
+            timing.promptTokens += retry.usage.prompt_tokens || 0;
+            timing.completionTokens += retry.usage.completion_tokens || 0;
+          }
+          if (retry.content) {
+            if (!timing.firstTokenMs) timing.firstTokenMs = Date.now() - t0;
+            assistantContent = retry.content;
+            res.write('delta', { content: retry.content });
+          }
+          retry.toolCalls.forEach((tc: any, i: number) => { toolCallAccum[i] = tc; });
         }
 
         const toolCalls = toolCallAccum.filter(Boolean);

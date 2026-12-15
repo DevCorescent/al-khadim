@@ -10,7 +10,7 @@
 import { prisma } from '@/lib/prisma';
 import type { NextRequest } from 'next/server';
 import { HttpError, body, clientIp, handler, json } from '../http';
-import { getClient } from '../utils/aiClient';
+import { completeWithoutStream, getClient } from '../utils/aiClient';
 import { getPublicTools, executePublicTool } from '../ai/tools/_registry';
 
 const RATE_WINDOW_MS = 60 * 60 * 1000;
@@ -159,12 +159,16 @@ export const chat = handler(async (req) => {
 
     try {
       // Step 1: initial streamed completion, may request tool calls.
-      const stream: any = await client.chat.completions.create({
+      const llmParams = {
         model, temperature, max_tokens: maxTokens, messages,
         tools: tools.length ? tools : undefined,
         tool_choice: tools.length ? 'auto' : undefined,
+      };
+      const llmOptions = { ...LLM_OPTS, signal: abort.signal };
+      const stream: any = await client.chat.completions.create({
+        ...llmParams,
         stream: true,
-      } as any, { ...LLM_OPTS, signal: abort.signal });
+      } as any, llmOptions);
 
       let assistantContent = '';
       const toolCallAccum: any[] = [];
@@ -187,9 +191,24 @@ export const chat = handler(async (req) => {
         }
       }
 
+      // An empty stream means the provider dropped the turn (see completeWithoutStream):
+      // no tokens, no tool calls, no error. Re-ask without streaming so the visitor is
+      // not left with a blank reply.
+      if (!assistantContent && !toolCallAccum.filter(Boolean).length) {
+        const retry = await completeWithoutStream(client, llmParams, llmOptions);
+        finishReason = retry.finishReason || finishReason;
+        if (retry.content) {
+          assistantContent = retry.content;
+          res.write('delta', { content: retry.content });
+        }
+        retry.toolCalls.forEach((tc: any, i: number) => { toolCallAccum[i] = tc; });
+      }
+
       const toolCalls = toolCallAccum.filter(Boolean);
 
-      if (finishReason === 'tool_calls' && toolCalls.length) {
+      // Some OpenAI-compatible providers report finish_reason 'stop' alongside tool calls
+      // (the admin assistant already allows for this), so the calls themselves decide.
+      if (toolCalls.length) {
         messages.push({ role: 'assistant', content: assistantContent || null, tool_calls: toolCalls });
         turnMessages.push({ role: 'ASSISTANT', content: assistantContent || null, toolCalls });
 

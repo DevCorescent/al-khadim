@@ -231,3 +231,32 @@ export function describeAiError(err: any): string {
   }
   return detail || 'Connection failed';
 }
+
+/**
+ * Re-issues a chat completion without streaming, and normalises the reply.
+ *
+ * Some OpenAI-compatible providers — notably Gemini's compatibility layer — answer a
+ * *streaming* request that carries tool definitions with an empty stream: HTTP 200, no
+ * tokens, no tool calls and no error, so the caller cannot tell anything went wrong and
+ * the user just sees a blank answer. The identical request without `stream` returns the
+ * real reply, tool calls included. Call this when a streamed hop produced neither
+ * content nor tool calls; providers that stream correctly never reach it.
+ */
+export async function completeWithoutStream(
+  client: any,
+  params: Record<string, unknown>,
+  options?: Record<string, unknown>,
+): Promise<{ content: string; toolCalls: any[]; finishReason: string | null; usage: any }> {
+  const completion: any = await client.chat.completions.create(
+    { ...params, stream: false } as any,
+    options as any,
+  );
+  const choice = completion?.choices?.[0];
+  const toolCalls = Array.isArray(choice?.message?.tool_calls) ? choice.message.tool_calls : [];
+  return {
+    content: choice?.message?.content || '',
+    toolCalls,
+    finishReason: choice?.finish_reason ?? null,
+    usage: completion?.usage ?? null,
+  };
+}
